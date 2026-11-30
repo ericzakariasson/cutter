@@ -29,6 +29,8 @@ enum CommandLineTool {
             return ScreenshotPanelSnapshot.run(to: arguments.dropFirst().first)
         case "--snapshot-markup":
             return snapshotMarkupWindow(to: arguments.dropFirst().first)
+        case "--snapshot-clipboard":
+            return ClipboardPanelSnapshot.run(to: arguments.dropFirst().first, state: arguments.dropFirst(2).first)
         #endif
         default:
             return nil
@@ -42,6 +44,8 @@ enum CommandLineTool {
         print("Location: \(Bundle.main.bundlePath)")
         print("Accessibility access: \(AXIsProcessTrusted() ? "allowed" : "not allowed")")
         print("Launch at login: \(LoginItem.describe(SMAppService.mainApp.status))")
+        // The setting macOS has for Cutter, not anything that was copied.
+        print("Reading the clipboard: \(ClipboardAccess.current(for: .general).description)")
 
         let layout = ScreenLayout(cocoaScreens: NSScreen.screens.map { ($0.frame, $0.visibleFrame) })
         print("Screens (top-left origin):")

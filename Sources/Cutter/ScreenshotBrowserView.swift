@@ -266,7 +266,7 @@ struct ScreenshotBrowserView: View {
 }
 
 /// The system's own look for "nothing to show" where it exists (macOS 14 and later).
-private struct UnavailableMessage: View {
+struct UnavailableMessage: View {
     let symbol: String
     let title: String
     let detail: String

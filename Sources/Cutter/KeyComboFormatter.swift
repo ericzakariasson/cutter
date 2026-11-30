@@ -117,7 +117,7 @@ enum KeyComboFormatter {
     }
 
     /// What the key types on the current keyboard layout, alone or with Shift.
-    static func layoutCharacter(for keyCode: UInt16, shift: Bool = false) -> String? {
+    static func layoutCharacter(for keyCode: UInt16, shift: Bool = false, command: Bool = false) -> String? {
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
               let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData)
         else {
@@ -136,7 +136,7 @@ enum KeyComboFormatter {
                 layout,
                 keyCode,
                 UInt16(kUCKeyActionDisplay),
-                shift ? UInt32(shiftKey >> 8) & 0xFF : 0,
+                (shift ? UInt32(shiftKey >> 8) & 0xFF : 0) | (command ? UInt32(cmdKey >> 8) & 0xFF : 0),
                 UInt32(LMGetKbdType()),
                 OptionBits(kUCKeyTranslateNoDeadKeysBit),
                 &deadKeyState,

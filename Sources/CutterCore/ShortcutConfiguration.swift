@@ -22,6 +22,7 @@ public struct ShortcutConfiguration: Codable, Equatable, Sendable {
         .nextDisplay: KeyCombo(keyCode: KeyCode.downArrow, modifiers: [.control, .option]),
         .recentScreenshots: KeyCombo(keyCode: KeyCode.s, modifiers: [.control, .option]),
         .emojiAndSymbols: KeyCombo(keyCode: KeyCode.e, modifiers: [.control, .option]),
+        .clipboardHistory: KeyCombo(keyCode: KeyCode.v, modifiers: [.control, .option]),
     ]
 
     public init() {

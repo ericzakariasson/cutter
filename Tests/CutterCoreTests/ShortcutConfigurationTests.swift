@@ -27,7 +27,8 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         #expect(configuration.shortcut(for: .emojiAndSymbols) == KeyCombo(keyCode: KeyCode.e, modifiers: controlOption))
 
         let assigned = configuration.assignments.map(\.action)
-        #expect(assigned == [.maximize, .leftHalf, .rightHalf, .previousDisplay, .nextDisplay, .recentScreenshots, .emojiAndSymbols])
+        #expect(configuration.shortcut(for: .clipboardHistory) == KeyCombo(keyCode: KeyCode.v, modifiers: controlOption))
+        #expect(assigned == [.maximize, .leftHalf, .rightHalf, .previousDisplay, .nextDisplay, .recentScreenshots, .emojiAndSymbols, .clipboardHistory])
         #expect(configuration.isDefault)
     }
 
@@ -56,6 +57,24 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         #expect(decoded.shortcut(for: .maximize) == ShortcutConfiguration.defaultShortcuts[.maximize])
     }
 
+    /// The clipboard shortcut arrives as a default in a later version. Someone who has
+    /// already put ⌃⌥V on another action keeps it there, and no two actions share it.
+    @Test func aSavedControlOptionVKeepsItsActionWhenTheClipboardDefaultArrives() throws {
+        let json = #"{"bottomLeft":{"combo":{"keyCode":9,"modifiers":3}}}"#
+        let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
+        let controlOptionV = KeyCombo(keyCode: KeyCode.v, modifiers: controlOption)
+        #expect(decoded.shortcut(for: .bottomLeft) == controlOptionV)
+        #expect(decoded.shortcut(for: .clipboardHistory) == nil)
+        #expect(decoded.action(for: controlOptionV) == .bottomLeft)
+    }
+
+    @Test func theClipboardHistoryHasANameAndNeedsNoSecondDisplay() {
+        #expect(WindowAction.clipboardHistory.title == "Show Clipboard History")
+        #expect(WindowAction.clipboardHistory.rawValue == "clipboardHistory")
+        #expect(WindowAction.clipboardHistory.behavior == .showClipboardHistory)
+        #expect(!WindowAction.clipboardHistory.movesBetweenDisplays)
+    }
+
     /// Control-Shift-E was the picker's default for a short while. It is nobody's now.
     @Test func controlShiftEIsNoDefault() {
         let configuration = ShortcutConfiguration()
@@ -66,7 +85,7 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
     @Test func theEmojiPickerIsCalledWhatMacOSCallsIt() {
         #expect(WindowAction.emojiAndSymbols.title == "Show Emoji & Symbols")
         #expect(WindowAction.emojiAndSymbols.rawValue == "emojiAndSymbols")
-        #expect(WindowAction.allCases.last == .emojiAndSymbols)
+        #expect(WindowAction.allCases.suffix(2) == [.emojiAndSymbols, .clipboardHistory])
         #expect(!WindowAction.emojiAndSymbols.movesBetweenDisplays)
     }
 
@@ -83,7 +102,8 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
     /// access, so its shortcut stays live without it too.
     @Test func onlyWhatMovesAWindowNeedsAccessibilityAccess() {
         for action in WindowAction.allCases {
-            #expect(action.needsAccessibility == (action != .recentScreenshots && action != .emojiAndSymbols))
+            let movesNoWindow: [WindowAction] = [.recentScreenshots, .emojiAndSymbols, .clipboardHistory]
+            #expect(action.needsAccessibility == !movesNoWindow.contains(action))
         }
     }
 

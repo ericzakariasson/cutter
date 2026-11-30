@@ -29,6 +29,8 @@ final class AppModel: ObservableObject {
     var toggleRecentScreenshots: (() -> Void)?
     /// Set by the app delegate; opens the emoji picker in the app in front.
     var showEmojiAndSymbols: (() -> Void)?
+    /// Set by the app delegate; shows or hides the clipboard history.
+    var toggleClipboardHistory: (() -> Void)?
 
     private let store: ShortcutStore
     private let hotKeys: HotKeyRegistering
@@ -79,6 +81,10 @@ final class AppModel: ObservableObject {
         }
         if action.behavior == .showEmojiAndSymbols {
             showEmojiAndSymbols?()
+            return
+        }
+        if action.behavior == .showClipboardHistory {
+            toggleClipboardHistory?()
             return
         }
         do {

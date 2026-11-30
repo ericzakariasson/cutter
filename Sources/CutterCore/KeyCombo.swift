@@ -48,6 +48,7 @@ public struct KeyCombo: Codable, Hashable, Sendable {
 public enum KeyCode {
     public static let s: UInt16 = 1
     public static let e: UInt16 = 14
+    public static let v: UInt16 = 9
     public static let returnKey: UInt16 = 36
     public static let tab: UInt16 = 48
     public static let space: UInt16 = 49

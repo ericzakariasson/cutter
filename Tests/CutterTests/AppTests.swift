@@ -79,6 +79,7 @@ private let defaultCount = ShortcutConfiguration.defaultShortcuts.count
 private let screenshotsShortcutOnly: [WindowAction: KeyCombo] = [
     .recentScreenshots: KeyCombo(keyCode: KeyCode.s, modifiers: controlOption),
     .emojiAndSymbols: KeyCombo(keyCode: KeyCode.e, modifiers: controlOption),
+    .clipboardHistory: KeyCombo(keyCode: KeyCode.v, modifiers: controlOption),
 ]
 private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers: controlOption)
 
@@ -354,6 +355,23 @@ private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers
         #expect(performed.isEmpty)
     }
 
+    @Test func theClipboardShortcutShowsTheHistoryAndMovesNoWindow() {
+        let hotKeys = FakeHotKeys()
+        var performed: [WindowAction] = []
+        var toggles = 0
+        var others = 0
+        let model = makeModel(hotKeys: hotKeys, act: { performed.append($0) })
+        model.toggleClipboardHistory = { toggles += 1 }
+        model.toggleRecentScreenshots = { others += 1 }
+        model.showEmojiAndSymbols = { others += 1 }
+
+        #expect(hotKeys.registered[.clipboardHistory] == KeyCombo(keyCode: KeyCode.v, modifiers: controlOption))
+        hotKeys.onHotKey?(.clipboardHistory)
+        #expect(toggles == 1)
+        #expect(others == 0)
+        #expect(performed.isEmpty)
+    }
+
     @Test func theScreenshotsShortcutShowsThePanelAndMovesNoWindow() {
         let hotKeys = FakeHotKeys()
         var performed: [WindowAction] = []
@@ -468,10 +486,12 @@ private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers
             .previousDisplay: "⌃⌥↑",
             .nextDisplay: "⌃⌥↓",
         ]
-        // The other two defaults, for the screenshots and the emoji picker, are letter
-        // keys and read differently on other keyboard layouts. Their modifiers do not.
+        // The other three defaults, for the screenshots, the emoji picker and the
+        // clipboard history, are letter keys and read differently on other keyboard
+        // layouts. Their modifiers do not.
         let defaults = ShortcutConfiguration.defaultShortcuts
-        #expect(defaults.count == expected.count + 2)
+        #expect(defaults.count == expected.count + 3)
+        #expect(defaults[.clipboardHistory]?.modifiers.symbols == "⌃⌥")
         #expect(defaults[.emojiAndSymbols]?.modifiers.symbols == "⌃⌥")
         for (action, string) in expected {
             let combo = defaults[action]

@@ -31,15 +31,7 @@ final class EmojiPicker {
         case keystroke
     }
 
-    enum MenuAnswer: Equatable {
-        case pressed
-        /// Pressed, but the app took too long to say so. It counts as pressed: asking
-        /// another way on top could close the picker again.
-        case pressedWithoutAnswer
-        case notFound
-        case disabled
-        case failed(Int32)
-    }
+    typealias MenuAnswer = AppMenu.Answer
 
     /// Everything this does to the system, replaceable in tests.
     struct Environment {
@@ -160,58 +152,8 @@ extension EmojiPicker {
     }
 
     /// Finds the Emoji & Symbols item in the app's menu bar by its mark and presses it.
-    /// Reads marks only, never a title.
     static func pressMenuItem(in pid: pid_t) -> MenuAnswer {
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.5)
-
-        var value: AnyObject?
-        let error = AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &value)
-        guard error == .success, let menuBar = value, CFGetTypeID(menuBar) == AXUIElementGetTypeID() else {
-            return .failed(error.rawValue)
-        }
-        var menus = children(of: menuBar as! AXUIElement)
-        // The Edit menu is nearly always the fourth: Apple, the app, File, Edit.
-        if menus.count > 3 {
-            menus.insert(menus.remove(at: 3), at: 0)
-        }
-        for menu in menus {
-            for list in children(of: menu) {
-                for item in children(of: list) where identifier(of: item) == menuItemIdentifier {
-                    return press(item)
-                }
-            }
-        }
-        return .notFound
-    }
-
-    private static func press(_ item: AXUIElement) -> MenuAnswer {
-        var enabled: AnyObject?
-        if AXUIElementCopyAttributeValue(item, kAXEnabledAttribute as CFString, &enabled) == .success,
-           (enabled as? NSNumber)?.boolValue == false {
-            return .disabled
-        }
-        switch AXUIElementPerformAction(item, kAXPressAction as CFString) {
-        case .success: return .pressed
-        case .cannotComplete: return .pressedWithoutAnswer
-        case let error: return .failed(error.rawValue)
-        }
-    }
-
-    private static func children(of element: AXUIElement) -> [AXUIElement] {
-        var value: AnyObject?
-        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success else {
-            return []
-        }
-        return (value as? [AXUIElement]) ?? []
-    }
-
-    private static func identifier(of element: AXUIElement) -> String? {
-        var value: AnyObject?
-        guard AXUIElementCopyAttributeValue(element, "AXIdentifier" as CFString, &value) == .success else {
-            return nil
-        }
-        return value as? String
+        AppMenu.pressItem(marked: menuItemIdentifier, in: pid)
     }
 
     private static func characterViewerSource() -> TISInputSource? {

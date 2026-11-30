@@ -1,0 +1,222 @@
+import Foundation
+import Testing
+
+@testable import CutterCore
+
+private let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+
+/// A made-up text entry copied `second` seconds after the start.
+private func text(_ string: String, second: TimeInterval = 0) -> ClipboardEntry {
+    ClipboardEntry(
+        date: start.addingTimeInterval(second),
+        kind: .text,
+        items: [[.init(type: ClipboardRules.plainText, data: Data(string.utf8))]]
+    )
+}
+
+@Suite struct ClipboardHistoryTests {
+    @Test func theNewestCopyIsFirst() {
+        var history = ClipboardHistory()
+        #expect(history.add(text("one", second: 1)) == .added)
+        #expect(history.add(text("two", second: 2)) == .added)
+        #expect(history.add(text("three", second: 3)) == .added)
+        #expect(history.entries.map(\.text) == ["three", "two", "one"])
+    }
+
+    /// The same thing copied again is one entry, at the top, with the later time.
+    @Test func aRepeatedCopyMovesToTheTop() {
+        var history = ClipboardHistory()
+        history.add(text("one", second: 1))
+        history.add(text("two", second: 2))
+        let first = history.entries[1].id
+
+        #expect(history.add(text("one", second: 9)) == .movedToTop)
+        #expect(history.entries.map(\.text) == ["one", "two"])
+        #expect(history.entries[0].id == first)
+        #expect(history.entries[0].date == start.addingTimeInterval(9))
+    }
+
+    @Test func theSameTextInAnotherFormIsAnotherEntry() {
+        var history = ClipboardHistory()
+        history.add(text("one"))
+        var rich = text("one")
+        rich.items[0].append(.init(type: "public.rtf", data: Data("{\\rtf1 one}".utf8)))
+        #expect(history.add(rich) == .added)
+        #expect(history.entries.count == 2)
+    }
+
+    @Test func theOldestEntriesGoWhenThereAreTooMany() {
+        var history = ClipboardHistory(limits: .init(entries: 3))
+        for index in 1...5 {
+            history.add(text("copy \(index)", second: TimeInterval(index)))
+        }
+        #expect(history.entries.map(\.text) == ["copy 5", "copy 4", "copy 3"])
+    }
+
+    @Test func theOldestEntriesGoWhenTheyTakeTooMuchMemory() {
+        var history = ClipboardHistory(limits: .init(entries: 100, bytesPerEntry: 40, bytesInAll: 100))
+        for index in 1...5 {
+            history.add(text(String(repeating: "\(index)", count: 30), second: TimeInterval(index)))
+        }
+        #expect(history.entries.count == 3)
+        #expect(history.byteCount == 90)
+        #expect(history.entries.first?.text?.hasPrefix("5") == true)
+    }
+
+    @Test func aCopyOverTheLimitForOneEntryIsNotKept() {
+        var history = ClipboardHistory(limits: .init(entries: 10, bytesPerEntry: 8, bytesInAll: 100))
+        history.add(text("short"))
+        #expect(history.add(text("much too long for this")) == .tooLarge)
+        #expect(history.entries.map(\.text) == ["short"])
+    }
+
+    /// One entry larger than everything allowed in all is still kept: the newest copy
+    /// is never the one to go.
+    @Test func theNewestEntryIsNeverTheOneToGo() {
+        var history = ClipboardHistory(limits: .init(entries: 10, bytesPerEntry: 50, bytesInAll: 10))
+        history.add(text("a first one"))
+        history.add(text("a second, longer one"))
+        #expect(history.entries.map(\.text) == ["a second, longer one"])
+    }
+
+    @Test func anEntryUsedAgainMovesToTheTop() {
+        var history = ClipboardHistory()
+        history.add(text("one", second: 1))
+        history.add(text("two", second: 2))
+        history.add(text("three", second: 3))
+        let one = history.entries[2].id
+
+        history.moveToTop(id: one, date: start.addingTimeInterval(20))
+        #expect(history.entries.map(\.text) == ["one", "three", "two"])
+        #expect(history.entries[0].date == start.addingTimeInterval(20))
+
+        history.moveToTop(id: UUID(), date: start)
+        #expect(history.entries.count == 3)
+    }
+
+    @Test func entriesCanBeRemovedOneByOneOrAllAtOnce() {
+        var history = ClipboardHistory()
+        history.add(text("one"))
+        history.add(text("two"))
+        history.remove(id: history.entries[0].id)
+        #expect(history.entries.map(\.text) == ["one"])
+        history.clear()
+        #expect(history.entries.isEmpty)
+        #expect(history.byteCount == 0)
+    }
+
+    /// Cutter keeps the history in memory only. That it can be encoded is so that a
+    /// history kept across restarts stays possible; this round trip is in memory too.
+    @Test func theHistoryCanBeEncodedAndReadBack() throws {
+        var history = ClipboardHistory(limits: .init(entries: 7))
+        history.add(text("one", second: 1))
+        history.add(ClipboardEntry(
+            date: start.addingTimeInterval(2),
+            kind: .image,
+            items: [[.init(type: "public.png", data: Data([1, 2, 3]))]]
+        ))
+        let decoded = try JSONDecoder().decode(ClipboardHistory.self, from: JSONEncoder().encode(history))
+        #expect(decoded == history)
+    }
+}
+
+@Suite struct ClipboardEntryTests {
+    @Test func theSizeIsThatOfEverythingKept() {
+        var entry = text("12345")
+        entry.items[0].append(.init(type: "public.rtf", data: Data(count: 20)))
+        entry.items.append([.init(type: ClipboardRules.plainText, data: Data("678".utf8))])
+        #expect(entry.byteCount == 28)
+        #expect(entry.text == "12345\n678")
+    }
+
+    @Test func thePreviewIsOneLine() {
+        #expect(text("  first line\n\n\tsecond   line  ").textPreview() == "first line second line")
+        #expect(text("").textPreview() == "")
+        #expect(text(" \n ").textPreview() == "")
+    }
+
+    @Test func aLongTextIsCutOffInThePreview() {
+        let preview = text(String(repeating: "word ", count: 200)).textPreview(limit: 24)
+        #expect(preview == "word word word word word…")
+    }
+
+    @Test func aFilesEntryKnowsItsFiles() {
+        let entry = ClipboardEntry(date: start, kind: .files, items: [
+            [.init(type: ClipboardRules.fileURL, data: Data("file:///tmp/made-up/A.txt".utf8))],
+            [.init(type: ClipboardRules.fileURL, data: Data("file:///tmp/made-up/B%20C.pdf".utf8))],
+        ])
+        #expect(entry.fileURLs.map(\.path) == ["/tmp/made-up/A.txt", "/tmp/made-up/B C.pdf"])
+        #expect(entry.text == nil)
+        #expect(entry.image == nil)
+    }
+
+    @Test func entriesAreTheSameByWhatTheyHoldNotByWhen() {
+        let first = text("same", second: 1)
+        let second = text("same", second: 50)
+        #expect(first.hasSameContent(as: second))
+        #expect(first != second)
+        #expect(!first.hasSameContent(as: text("other")))
+    }
+}
+
+@Suite struct ClipboardRulesTests {
+    /// The marks password managers put on what they copy, from nspasteboard.org.
+    @Test func markedCopiesAreRecognised() {
+        #expect(ClipboardRules.mark(in: ["public.utf8-plain-text", "org.nspasteboard.ConcealedType"]) == .concealed)
+        #expect(ClipboardRules.mark(in: ["org.nspasteboard.TransientType", "public.utf8-plain-text"]) == .transient)
+        #expect(ClipboardRules.mark(in: ["org.nspasteboard.AutoGeneratedType"]) == .autoGenerated)
+        #expect(ClipboardRules.mark(in: ["public.utf8-plain-text", "public.rtf"]) == nil)
+        #expect(ClipboardRules.mark(in: []) == nil)
+    }
+
+    @Test func theOlderMarksCountToo() {
+        #expect(ClipboardRules.mark(in: ["com.agilebits.onepassword"]) == .concealed)
+        #expect(ClipboardRules.mark(in: ["de.petermaurer.TransientPasteboardType"]) == .transient)
+        #expect(ClipboardRules.mark(in: ["com.typeit4me.clipping"]) == .autoGenerated)
+        #expect(ClipboardRules.mark(in: ["Pasteboard generator type"]) == .autoGenerated)
+    }
+
+    @Test func aSecretIsASecretWhateverElseItIsMarkedAs() {
+        #expect(ClipboardRules.mark(in: ["org.nspasteboard.TransientType", "org.nspasteboard.ConcealedType"]) == .concealed)
+    }
+
+    @Test func textIsKeptWithItsFormattingAndNothingPrivate() throws {
+        let plan = try #require(ClipboardRules.plan(for: [
+            ["com.example.private", "public.html", "public.utf8-plain-text", "public.rtf", "public.utf16-plain-text"],
+        ]))
+        #expect(plan.kind == .text)
+        #expect(plan.types == [["public.utf8-plain-text", "public.rtf", "public.html"]])
+    }
+
+    /// A copied file also offers its name as text; it is a file all the same.
+    @Test func filesComeBeforeText() throws {
+        let plan = try #require(ClipboardRules.plan(for: [
+            ["public.file-url", "public.utf8-plain-text"],
+            ["public.utf8-plain-text"],
+            ["public.file-url"],
+        ]))
+        #expect(plan.kind == .files)
+        #expect(plan.types == [["public.file-url"], [], ["public.file-url"]])
+    }
+
+    /// Copied text sometimes comes with a picture of itself; it is text all the same.
+    @Test func textComesBeforePictures() throws {
+        let plan = try #require(ClipboardRules.plan(for: [["public.tiff", "public.utf8-plain-text"]]))
+        #expect(plan.kind == .text)
+        #expect(plan.types == [["public.utf8-plain-text"]])
+    }
+
+    @Test func ofAPicturesFormatsOneIsKept() throws {
+        let both = try #require(ClipboardRules.plan(for: [["public.tiff", "public.png", "public.html"]]))
+        #expect(both.kind == .image)
+        #expect(both.types == [["public.png"]])
+        let tiffOnly = try #require(ClipboardRules.plan(for: [["public.tiff"]]))
+        #expect(tiffOnly.types == [["public.tiff"]])
+    }
+
+    @Test func whatIsNeitherTextNorAPictureNorAFileIsNotKept() {
+        #expect(ClipboardRules.plan(for: [["com.example.private", "public.rtf"]]) == nil)
+        #expect(ClipboardRules.plan(for: []) == nil)
+        #expect(ClipboardRules.plan(for: [[]]) == nil)
+    }
+}

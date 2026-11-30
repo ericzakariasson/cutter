@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenuController?
     private let screenshots = ScreenshotPanelController()
     private let emojiPicker = EmojiPicker()
+    private var clipboard: ClipboardPanelController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if isAnotherInstanceRunning() {
@@ -37,6 +38,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.showEmojiAndSymbols = { [emojiPicker] in
             emojiPicker.show()
+        }
+        // From here on Cutter remembers what is copied, in memory, for as long as it runs.
+        let recorder = ClipboardRecorder(pasteboard: .general)
+        let clipboard = ClipboardPanelController(recorder: recorder)
+        recorder.start()
+        self.clipboard = clipboard
+        model.toggleClipboardHistory = { [clipboard] in
+            clipboard.toggle()
         }
         let statusMenu = StatusMenuController(model: model) { [weak settings] in
             settings?.show(activating: true)
