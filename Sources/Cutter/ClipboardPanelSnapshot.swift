@@ -10,7 +10,8 @@ import SwiftUI
 /// The copies are made up. They are said to come from apps that ship with macOS, whose
 /// names and icons are read from the Mac the drawing is made on, and the copied files
 /// from a folder that does not exist. So the picture shows nothing of that Mac but
-/// macOS's own apps, its font and its symbols, and can be published.
+/// macOS's own apps, its font and its symbols, and how it is set to look: light or
+/// dark, and the colour of the selection. It can be published.
 ///
 /// The drawing has a plain background; the panel's real surface cannot be drawn
 /// off-screen. Debug builds only:

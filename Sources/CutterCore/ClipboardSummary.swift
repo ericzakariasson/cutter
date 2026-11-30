@@ -181,7 +181,8 @@ public struct ClipboardSummary: Hashable, Sendable {
     /// One description for each entry of a list, such that two links do not read the
     /// same where their addresses can tell them apart: links whose title and kind
     /// would be the same each say more, step by step, until they differ or have no
-    /// more to say.
+    /// more to say. Title and kind are all that is compared: not the app a copy came
+    /// from and not its age, which a row shows beside them.
     public static func tellingApart(_ readings: [[ClipboardSummary]]) -> [ClipboardSummary] {
         var steps = [Int](repeating: 0, count: readings.count)
         while true {
@@ -221,6 +222,8 @@ public struct ClipboardSummary: Hashable, Sendable {
                 addresses.append(address)
             }
             if let name = link.name {
+                // Below a name there is room for little: 40 characters from each end.
+                // Two long addresses that differ only in between still read alike.
                 return addresses.map { ClipboardSummary(flavor: .link, title: cut(name), kind: "Link · \(cutInTheMiddle($0, limit: 80))") }
             }
             return addresses.map { ClipboardSummary(flavor: .link, title: cutInTheMiddle($0), kind: "Link") }
