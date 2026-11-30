@@ -2,7 +2,7 @@ import Foundation
 
 /// A colour written out as text: `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(r, g, b)` or
 /// `rgba(r, g, b, a)`. Components are fractions of one.
-public struct ClipboardColor: Equatable, Sendable {
+public struct ClipboardColor: Hashable, Sendable {
     public var red: Double
     public var green: Double
     public var blue: Double
@@ -76,11 +76,19 @@ public struct ClipboardLink: Equatable, Sendable {
     public var rest: String
     /// The link's own name, when the copy carried one: the words that were linked.
     public var name: String?
+    /// Everything that follows the site: the path, what is asked for and the place on
+    /// the page. For telling apart two links that `rest` does not.
+    public var whole: String
+    /// The address as it was copied, for two links that even `whole` does not tell apart:
+    /// `http` and `https`, say, or with and without "www.".
+    public var address: String
 
-    public init(site: String, rest: String, name: String? = nil) {
+    public init(site: String, rest: String, name: String? = nil, whole: String? = nil, address: String = "") {
         self.site = site
         self.rest = rest
         self.name = name
+        self.whole = whole ?? rest
+        self.address = address
     }
 
     /// Nil unless the whole text is one web address.
@@ -97,21 +105,28 @@ public struct ClipboardLink: Equatable, Sendable {
             site.removeFirst(4)
         }
         let parts = components.path.split(separator: "/", omittingEmptySubsequences: true)
-        var rest = parts.joined(separator: "/")
-        // With a short path it is what is asked for that tells the links apart.
-        if parts.count <= 1, let query = components.query, !query.isEmpty {
-            rest += "?" + query
-        }
-        if rest.isEmpty, let fragment = components.fragment, !fragment.isEmpty {
-            rest = "#" + fragment
+        let path = parts.joined(separator: "/")
+        let query = components.query.flatMap { $0.isEmpty ? nil : "?" + $0 } ?? ""
+        let fragment = components.fragment.flatMap { $0.isEmpty ? nil : "#" + $0 } ?? ""
+        // Behind a short path, what is asked for is shown from the start: there it is
+        // usually what the link is. Behind a longer one it is left out until it is
+        // needed to tell two links apart.
+        var rest = parts.count <= 1 ? path + query : path
+        if rest.isEmpty {
+            rest = fragment
         }
         let name = name.map(ClipboardSummary.oneLine).flatMap { $0.isEmpty || $0 == address ? nil : $0 }
-        self.init(site: site, rest: rest, name: name)
+        self.init(site: site, rest: rest, name: name, whole: path + query + fragment, address: address)
     }
 
     /// The site first, then what tells this link from others there.
     public var title: String {
         rest.isEmpty ? site : "\(site) › \(rest)"
+    }
+
+    /// The site and everything that follows it.
+    public var wholeTitle: String {
+        whole.isEmpty ? site : "\(site) › \(whole)"
     }
 }
 
@@ -120,8 +135,8 @@ public struct ClipboardLink: Equatable, Sendable {
 ///
 /// It is made from the entry alone. Nothing is fetched: a link's title comes from its
 /// address or from the name the copy carried, never from the page it leads to.
-public struct ClipboardSummary: Equatable, Sendable {
-    public enum Flavor: Equatable, Sendable {
+public struct ClipboardSummary: Hashable, Sendable {
+    public enum Flavor: Hashable, Sendable {
         case link
         case color(ClipboardColor)
         case text
@@ -141,33 +156,78 @@ public struct ClipboardSummary: Equatable, Sendable {
         self.kind = kind
     }
 
+    /// The entry on its own. In a list, two links can come out the same this way; see
+    /// `tellingApart`.
+    ///
     /// `home` is the user's home folder, shown as `~` in the folder of a copied file.
     public init(_ entry: ClipboardEntry, home: String? = nil) {
+        self = Self.readings(of: entry, home: home)[0]
+    }
+
+    /// The ways to describe an entry, each saying more than the one before. There is
+    /// always one. A link has up to three: with the part of its address that usually
+    /// tells it apart, with all that follows the site, and with the address as copied.
+    public static func readings(of entry: ClipboardEntry, home: String? = nil) -> [ClipboardSummary] {
         switch entry.kind {
         case .image:
-            self.init(flavor: .picture, title: "Picture", kind: "Picture")
+            return [ClipboardSummary(flavor: .picture, title: "Picture", kind: "Picture")]
         case .files:
-            self = Self.files(entry.fileURLs, home: home)
+            return [files(entry.fileURLs, home: home)]
         case .text:
-            self = Self.text(entry)
+            return text(entry)
         }
     }
 
-    private static func text(_ entry: ClipboardEntry) -> ClipboardSummary {
+    /// One description for each entry of a list, such that two links do not read the
+    /// same where their addresses can tell them apart: links whose title and kind
+    /// would be the same each say more, step by step, until they differ or have no
+    /// more to say.
+    public static func tellingApart(_ readings: [[ClipboardSummary]]) -> [ClipboardSummary] {
+        var steps = [Int](repeating: 0, count: readings.count)
+        while true {
+            var rows: [ClipboardSummary: [Int]] = [:]
+            for (index, step) in steps.enumerated() where !readings[index].isEmpty {
+                rows[readings[index][step], default: []].append(index)
+            }
+            var saidMore = false
+            for same in rows.values where same.count > 1 {
+                for index in same where steps[index] + 1 < readings[index].count {
+                    steps[index] += 1
+                    saidMore = true
+                }
+            }
+            if !saidMore {
+                break
+            }
+        }
+        return readings.indices.compactMap { readings[$0].isEmpty ? nil : readings[$0][steps[$0]] }
+    }
+
+    public static func tellingApart(_ entries: [ClipboardEntry], home: String? = nil) -> [ClipboardSummary] {
+        tellingApart(entries.map { readings(of: $0, home: home) })
+    }
+
+    private static func text(_ entry: ClipboardEntry) -> [ClipboardSummary] {
         let text = entry.text ?? ""
         let name = entry.string(of: ClipboardRules.urlName)
         // The text is an address; or the text is the link's name and the address comes with it.
         let link = ClipboardLink(address: text, name: name)
             ?? entry.string(of: ClipboardRules.url).flatMap { ClipboardLink(address: $0, name: name ?? text) }
         if let link {
-            if let name = link.name {
-                return ClipboardSummary(flavor: .link, title: cut(name), kind: "Link · \(link.site)")
+            // Each says more of the address than the one before; one that would add
+            // nothing is left out.
+            var addresses: [String] = []
+            for address in [link.name == nil ? link.title : link.site, link.wholeTitle, link.address] where !address.isEmpty && !addresses.contains(address) {
+                addresses.append(address)
             }
-            return ClipboardSummary(flavor: .link, title: cut(link.title), kind: "Link")
+            if let name = link.name {
+                return addresses.map { ClipboardSummary(flavor: .link, title: cut(name), kind: "Link · \(cutInTheMiddle($0, limit: 80))") }
+            }
+            return addresses.map { ClipboardSummary(flavor: .link, title: cutInTheMiddle($0), kind: "Link") }
         }
         if let color = ClipboardColor(text: text) {
             let written = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return ClipboardSummary(flavor: .color(color), title: written.hasPrefix("#") ? written.uppercased() : written, kind: "Color")
+            return [ClipboardSummary(flavor: .color(color), title: written.hasPrefix("#") ? written.uppercased() : written, kind: "Color")]
         }
         let lines = text.trimmingCharacters(in: .whitespacesAndNewlines).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         // The first line that says something: not a blank one, and not a lone bracket or rule.
@@ -176,7 +236,7 @@ public struct ClipboardSummary: Equatable, Sendable {
         if title.isEmpty {
             title = "Blank text"
         }
-        return ClipboardSummary(flavor: .text, title: cut(title), kind: lines.count > 1 ? "Text, \(lines.count) lines" : "Text")
+        return [ClipboardSummary(flavor: .text, title: cut(title), kind: lines.count > 1 ? "Text, \(lines.count) lines" : "Text")]
     }
 
     private static func files(_ files: [URL], home: String?) -> ClipboardSummary {
@@ -210,6 +270,13 @@ public struct ClipboardSummary: Equatable, Sendable {
 
     private static func cut(_ text: String, limit: Int = 200) -> String {
         text.count > limit ? text.prefix(limit).trimmingCharacters(in: .whitespaces) + "…" : text
+    }
+
+    /// An address keeps both its ends: the site, and the end that most often tells it
+    /// from another. The limit is well past what a row has room for, so a row that cuts
+    /// in the middle itself cuts this mark out with the rest.
+    private static func cutInTheMiddle(_ text: String, limit: Int = 600) -> String {
+        text.count > limit ? text.prefix(limit / 2) + "…" + text.suffix(limit / 2) : text
     }
 }
 

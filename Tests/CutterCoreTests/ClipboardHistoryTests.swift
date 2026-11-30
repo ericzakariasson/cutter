@@ -264,8 +264,78 @@ private func text(_ string: String, second: TimeInterval = 0) -> ClipboardEntry 
         #expect(summary("https://example.com/caf%C3%A9/menu").title == "example.com › café/menu")
     }
 
-    /// With a short path, what is asked for is what tells two links apart. With a long
-    /// one it is mostly noise and is left out.
+    private func told(_ strings: [String], names: [String?] = []) -> [ClipboardSummary] {
+        ClipboardSummary.tellingApart(strings.enumerated().map { index, string in
+            var entry = text(string)
+            if names.indices.contains(index), let name = names[index] {
+                entry.items[0].append(.init(type: "public.url-name", data: Data(name.utf8)))
+            }
+            return entry
+        })
+    }
+
+    /// Two links that differ only in what is asked for behind a longer path would have
+    /// the same title. In a list, each of them then shows the whole of what follows the
+    /// site. A link that already differs stays as short as it was.
+    @Test func twoLinksThatWouldReadTheSameSayMoreOfTheirAddresses() {
+        let rows = told([
+            "https://example.com/a/b/c?id=1",
+            "https://example.com/a/b/c?id=2",
+            "https://example.com/a/b/d?id=3",
+            "https://example.com/a/b/c#part",
+        ])
+        #expect(rows.map(\.title) == [
+            "example.com › a/b/c?id=1",
+            "example.com › a/b/c?id=2",
+            "example.com › a/b/d",
+            "example.com › a/b/c#part",
+        ])
+        #expect(rows.allSatisfy { $0.kind == "Link" })
+        #expect(Set(rows).count == 4)
+    }
+
+    /// Links that differ before the site, or only in how the site is written, are told
+    /// apart by the address as it was copied.
+    @Test func linksThatDifferOnlyBeforeThePathShowTheAddressAsCopied() {
+        let rows = told(["http://example.com/a", "https://example.com/a", "https://www.example.com/a", "https://example.com/b"])
+        #expect(rows.map(\.title) == [
+            "http://example.com/a", "https://example.com/a", "https://www.example.com/a", "example.com › b",
+        ])
+    }
+
+    /// Links named alike keep their names and are told apart in the line below.
+    @Test func linksWithTheSameNameAreToldApartBelowIt() {
+        let rows = told(
+            ["https://example.com/a/b", "https://example.com/a/c", "https://example.org/a/b"],
+            names: ["Read more", "Read more", "Read more"]
+        )
+        #expect(rows.map(\.title) == ["Read more", "Read more", "Read more"])
+        #expect(rows.map(\.kind) == ["Link · example.com › a/b", "Link · example.com › a/c", "Link · example.org"])
+    }
+
+    /// Only links have more to say. Two texts that begin alike stay as they are, and a
+    /// list without two rows alike is the entries on their own.
+    @Test func whatHasNoMoreToSayStaysAsItIs() {
+        let rows = told(["made-up\none", "made-up\ntwo", "https://example.com/a/b/c?id=1"])
+        #expect(rows.map(\.title) == ["made-up", "made-up", "example.com › a/b/c"])
+        #expect(told([]).isEmpty)
+        #expect(told(["https://example.com/a/b/c?id=1"]) == [summary("https://example.com/a/b/c?id=1")])
+    }
+
+    /// A very long address keeps both its ends, where a row cuts in the middle anyway.
+    @Test func aVeryLongAddressKeepsBothEnds() {
+        let long = summary("https://example.com/" + String(repeating: "a", count: 900) + "/the-end")
+        #expect(long.title.count == 601)
+        #expect(long.title.hasPrefix("example.com › aaa"))
+        #expect(long.title.hasSuffix("aaa/the-end"))
+        #expect(long.title.contains("…"))
+        // Up to that length it is whole.
+        let whole = summary("https://example.com/" + String(repeating: "a", count: 300) + "/the-end")
+        #expect(!whole.title.contains("…"))
+    }
+
+    /// With a short path, what is asked for is shown from the start. Behind a longer one
+    /// it is left out, until two links need it to be told apart.
     @Test func theQueryCountsOnlyWhenThePathIsShort() {
         #expect(summary("https://example.com/watch?v=made-up-id").title == "example.com › watch?v=made-up-id")
         #expect(summary("https://example.com/?page=2").title == "example.com › ?page=2")

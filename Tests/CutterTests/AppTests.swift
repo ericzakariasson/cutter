@@ -419,6 +419,17 @@ private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers
 }
 
 @MainActor
+@Suite struct SettingsWindowTests {
+    /// The window is built and not shown. Like Cutter's panels, it is set to appear and
+    /// close without the system's fade or scale.
+    @Test func theSettingsWindowDoesNotAnimate() {
+        let window = SettingsWindowController(model: makeModel()).makeWindow()
+        #expect(window.animationBehavior == .none)
+        #expect(!window.isVisible)
+    }
+}
+
+@MainActor
 @Suite struct StatusMenuTests {
     private func menu(for model: AppModel, screens: Int = 2) -> NSMenu {
         let menu = NSMenu()

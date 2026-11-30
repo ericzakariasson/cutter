@@ -22,7 +22,7 @@ The animation is drawn by `./scripts/make-demo.sh` from the app's own placement 
 
 Every shortcut can be changed or removed in the settings window. With several displays, a placement applies to the display the window is on.
 
-Nothing of Cutter's animates. Its panels and windows are there at once and gone at once, the selection jumps, and lists change without anything sliding or fading. What still moves belongs to macOS: its menus, the Markup editor, the emoji picker, and the glass the panels are made of.
+Cutter is set not to animate. Its two panels, the Markup picture window and the Settings window are told to appear and close without the system's fade or scale. The selection is moved, and the list scrolled to it, without easing. Animation is switched off for changes inside the panels and Settings, and there is no spinner. This is what the code asks for; it has not been checked frame by frame on a screen. What macOS animates itself is left alone: its menus, the Markup editor, the emoji picker, the About panel, the system's own controls in Settings, system prompts such as the one for Accessibility, and the glass the panels are made of.
 
 macOS draws the shortcut glyphs in Cutter's menu, and on macOS 26 it draws arrow keys as filled triangles, so the menu shows ⌃⌥◀ where Settings shows ⌃⌥←.
 
@@ -89,14 +89,16 @@ Each row says what the copy is and where it came from:
 | The copy | Picture | Title | Below it |
 | --- | --- | --- | --- |
 | A web address | A link symbol | The site, then the part of the address that tells it from others: `example.com › guides/setup`. The link's own name instead, when the copy carried one | Link, the site if the title is a name, the app, the age |
-| Text | A text symbol | Its first line that says something | Text and its number of lines, the app, the age |
-| A colour written out, such as `#FF9F0A` or `rgb(255, 159, 10)` | The colour | The colour as written | Color, the app, the age |
-| A picture | The picture, small | Picture | Its size in pixels, the app, the age |
-| Files | The file's icon | The file names | How many and in which folder, the app, the age |
+| Text | A text symbol | Its first line that says something | Text, with its number of lines if it has more than one, the app, the age |
+| A colour written out, such as `#FF9F0A` or `rgb(255, 159, 10)` | The colour | The colour as written, a hex colour in capitals | Color, the app, the age |
+| A picture | The picture, small | Picture | Its size in pixels if that can be read, otherwise Picture, the app, the age |
+| Files | The first file's icon | The file names | How many, and their folder if they are all in one, the app, the age |
 
-The small icon at the corner of the picture is the app the copy was made in: the app that was in front when Cutter saw the copy, or the app the copy names itself. Cutter keeps that with the entry, in memory, and does not log it.
+Two links in the list that would read the same show more of their addresses until they differ: first everything that follows the site, then the address as it was copied. So `example.com › a/b/c` becomes `example.com › a/b/c?id=1` when another link differs from it only after the `?`. Links with the same name are told apart in the line below. A long address is cut in the middle, so two that differ only there can still look alike in the row.
 
-Nothing is looked up to describe a copy. Titles come from the copy itself, icons from the apps and files on your Mac. A copied link is never sent anywhere, so a row does not show the title of the page it leads to or the site's icon.
+The small icon at the corner of the picture is the app Cutter takes the copy to be from: the app the copy names itself, or else the app that was in front when Cutter noticed the copy. Cutter notices a copy up to half a second after it is made, so a copy made just before you switch apps can be put down to the wrong one. Cutter keeps the app with the entry, in memory, and does not log it. The app's name and icon are found on your Mac from its bundle identifier; an app that cannot be found is left out.
+
+Nothing is fetched to describe a copy. Titles come from the copy itself, icons from the apps and files on your Mac. No request is made for a copied link, so a row does not show the title of the page it leads to or the site's icon.
 
 - **What is kept.** Text, with its formatting where the app you copied from offered rich text. Pictures. Files, as references to them, not their contents. Copying the same thing again moves its entry to the top.
 - **What is not kept.** Anything a password manager or similar marks as concealed, transient or auto-generated (the [nspasteboard.org](http://nspasteboard.org) marks): Cutter looks at the mark and leaves the copy unread. Formats private to one app, so a copy from a spreadsheet, say, comes back as text. What was on the clipboard before Cutter started. A copy made on another of your devices (Universal Clipboard), which reading would fetch from that device. A single copy larger than 24 MB.

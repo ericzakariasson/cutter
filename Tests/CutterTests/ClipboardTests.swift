@@ -895,6 +895,22 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
         #expect(text.detail == "Link · Safari · 2 minutes ago")
     }
 
+    /// In a list, two links that would read the same say more; shown one at a time they
+    /// are short. When one of them leaves the list, the other is short again.
+    @Test func linksThatWouldReadTheSameInTheListSayMore() {
+        let first = entry(.text, utf8, Data("https://example.com/a/b/c?id=1".utf8), secondsAgo: 1)
+        let second = entry(.text, utf8, Data("https://example.com/a/b/c?id=2".utf8), secondsAgo: 2)
+        let details = details()
+        #expect(details.text(for: first, now: now).title == "example.com › a/b/c")
+
+        details.show([first, second])
+        #expect(details.text(for: first, now: now).title == "example.com › a/b/c?id=1")
+        #expect(details.text(for: second, now: now).title == "example.com › a/b/c?id=2")
+
+        details.show([second])
+        #expect(details.text(for: second, now: now).title == "example.com › a/b/c")
+    }
+
     @Test func textShowsItsFirstMeaningfulLineAndItsLength() {
         let note = entry(.text, utf8, Data("\n  made-up\ttext \nand more".utf8), secondsAgo: 3, from: "com.apple.Notes")
         let text = details().text(for: note, now: now)

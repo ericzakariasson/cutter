@@ -59,7 +59,8 @@ final class ClipboardThumbnails {
 }
 
 /// What a row says about its entry besides the picture: what the entry is, in a
-/// person's terms, and which app it came from. Both are worked out once and kept.
+/// person's terms, and which app it came from. Each entry is read once and each app
+/// found once; how much of a link's address is shown depends on the other links listed.
 ///
 /// Everything comes from the entry itself and from this Mac: the app's name and icon
 /// are read from the installed app. Nothing is looked up on the network, so a copied
@@ -75,20 +76,34 @@ final class ClipboardRowDetails {
     /// The name and icon of the app with this bundle identifier, if it is installed.
     var lookUp: (String) -> App? = ClipboardRowDetails.installedApp
 
+    private var shown: [ClipboardEntry.ID] = []
+    private var readings: [ClipboardEntry.ID: [ClipboardSummary]] = [:]
     private var summaries: [ClipboardEntry.ID: ClipboardSummary] = [:]
     private var apps: [String: App?] = [:]
 
+    /// The entries of the list the rows are in. Links among them that would read the
+    /// same say more of their addresses, until they differ.
+    ///
+    /// Each entry is read once, however often the list changes; what is kept is for
+    /// the entries shown and no others.
+    func show(_ entries: [ClipboardEntry]) {
+        let ids = entries.map(\.id)
+        guard ids != shown else {
+            return
+        }
+        shown = ids
+        var kept: [ClipboardEntry.ID: [ClipboardSummary]] = [:]
+        for entry in entries {
+            kept[entry.id] = readings[entry.id] ?? ClipboardSummary.readings(of: entry, home: home)
+        }
+        readings = kept
+        let told = ClipboardSummary.tellingApart(entries.map { kept[$0.id] ?? [] })
+        summaries = Dictionary(zip(ids, told), uniquingKeysWith: { first, _ in first })
+    }
+
+    /// An entry that is not in the list shown is described on its own.
     func summary(for entry: ClipboardEntry) -> ClipboardSummary {
-        if let summary = summaries[entry.id] {
-            return summary
-        }
-        // Entries come and go; what is kept for them need not outgrow the history.
-        if summaries.count > 400 {
-            summaries.removeAll()
-        }
-        let summary = ClipboardSummary(entry, home: home)
-        summaries[entry.id] = summary
-        return summary
+        summaries[entry.id] ?? ClipboardSummary(entry, home: home)
     }
 
     func app(for entry: ClipboardEntry) -> App? {
@@ -233,7 +248,8 @@ struct ClipboardHistoryView: View {
     }
 
     private var list: some View {
-        ScrollViewReader { proxy in
+        details.show(model.entries)
+        return ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(spacing: 2) {
                     ForEach(model.entries) { entry in
