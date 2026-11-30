@@ -45,6 +45,8 @@ enum ClipboardReader {
         case entry(ClipboardEntry)
         /// Marked as a secret, as short-lived or as made by a program: never kept.
         case marked(ClipboardRules.Mark)
+        /// Copied on another device and not fetched from it.
+        case fromAnotherDevice
         /// Offered in formats Cutter keeps none of.
         case nothingToKeep(formats: Int)
         case empty
@@ -56,6 +58,9 @@ enum ClipboardReader {
         let all = (pasteboard.types ?? []).map(\.rawValue) + offered.flatMap { $0 }
         if let mark = ClipboardRules.mark(in: all) {
             return .marked(mark)
+        }
+        if ClipboardRules.isFromAnotherDevice(all) {
+            return .fromAnotherDevice
         }
         guard let plan = ClipboardRules.plan(for: offered) else {
             return all.isEmpty ? .empty : .nothingToKeep(formats: Set(all).count)
@@ -255,6 +260,8 @@ final class ClipboardRecorder: ObservableObject {
             }
         case .marked(let mark):
             environment.log("not kept: marked \(mark.rawValue)")
+        case .fromAnotherDevice:
+            environment.log("not kept: copied on another device")
         case .nothingToKeep(let formats):
             environment.log("not kept: none of its \(formats) formats is text, a picture or a file")
         case .empty:

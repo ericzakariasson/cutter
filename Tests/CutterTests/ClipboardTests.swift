@@ -177,6 +177,13 @@ private let utf8 = "public.utf8-plain-text"
         #expect(secret.requests.isEmpty)
     }
 
+    /// A copy made on another device would have to be fetched from it to be read.
+    @Test func aCopyFromAnotherDeviceIsLeftUnread() {
+        let remote = LazyCopy([utf8: Data("copied on a made-up phone".utf8)])
+        #expect(read { remote.put(on: $0, alsoOffering: ["com.apple.is-remote-clipboard"]) } == .fromAnotherDevice)
+        #expect(remote.requests.isEmpty)
+    }
+
     @Test func aCopyInFormatsCutterDoesNotKeepIsLeftUnread() {
         let copy = LazyCopy(["com.example.private": Data("private".utf8), "com.example.other": Data("other".utf8)])
         #expect(read { copy.put(on: $0) } == .nothingToKeep(formats: 2))
@@ -626,6 +633,15 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
         panel.copies.copy("four")
         panel.model.prepare()
         #expect(panel.selected == "four")
+    }
+
+    /// Something copied just before the shortcut is in the list when the panel opens.
+    @Test func aCopyMadeAMomentAgoIsThereWhenThePanelOpens() {
+        let panel = Panel()
+        panel.copies.pasteboard.clearContents()
+        panel.copies.pasteboard.setString("copied a moment ago", forType: .string)
+        panel.model.prepare()
+        #expect(panel.selected == "copied a moment ago")
     }
 
     @Test func theArrowsMoveThroughTheList() {

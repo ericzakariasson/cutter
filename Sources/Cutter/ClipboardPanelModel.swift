@@ -87,9 +87,11 @@ final class ClipboardPanelModel: ObservableObject {
         }
     }
 
-    /// The panel is about to open: the newest entry is the selected one.
+    /// The panel is about to open: the newest entry is the selected one. A copy made a
+    /// moment ago, since the recorder last looked, is taken in first.
     func prepare() {
         recorder.refreshAccess()
+        recorder.check()
         selectedID = entries.first?.id
     }
 

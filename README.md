@@ -1,6 +1,6 @@
 # Cutter
 
-A macOS menu bar app that moves and resizes the focused window with global keyboard shortcuts, shows your most recent screenshots on another, and opens the emoji picker on a third.
+A macOS menu bar app that moves and resizes the focused window with global keyboard shortcuts. Other shortcuts show your most recent screenshots, open the emoji picker, and bring up what you copied lately.
 
 ![Animation of Cutter's default shortcuts. On two displays, one above the other, a window takes the left half of the lower display with ⌃⌥←, the right half with ⌃⌥→ and the whole visible area with ⌃⌥↩, then moves to the display above with ⌃⌥↑ and back down with ⌃⌥↓.](docs/demo.gif)
 
@@ -18,6 +18,7 @@ The animation is drawn by `./scripts/make-demo.sh` from the app's own placement 
 | Toggle Full Screen (native) | none |
 | Show Recent Screenshots | ⌃⌥S |
 | Show Emoji & Symbols (the macOS emoji picker, in the app you are typing in) | ⌃⌥E |
+| Show Clipboard History (what you copied lately, to paste again) | ⌃⌥V |
 
 Every shortcut can be changed or removed in the settings window. With several displays, a placement applies to the display the window is on.
 
@@ -66,6 +67,30 @@ The panel has the keyboard while it is open and gives it back when it closes. It
 - **Where it does nothing useful.** With no text field active, the picker has nowhere to type. In an app that offers the picker in neither way, nothing opens; Cutter's log says which way was tried.
 - **Permission.** Pressing another app's menu item uses the Accessibility access Cutter already has. Without that access the shortcut still works, through the Input menu's way.
 
+## Clipboard history
+
+While Cutter runs it remembers what you copy. ⌃⌥V, or Show Clipboard History in the menu, opens a panel with those copies, newest first. Pick one and it is pasted into the app you were typing in.
+
+| In the panel | Keyboard | Mouse |
+| --- | --- | --- |
+| Choose an entry | ↑ ↓, Home, End | |
+| Paste it into the app you are in | ↩ | Click the entry |
+| Put it on the clipboard without pasting | ⌘C | Right-click > Copy |
+| Take it out of the history | ⌫ | Right-click > Remove |
+| Empty the history | ⇧⌘⌫ | The Clear History button |
+| Close | Esc, or ⌃⌥V again | Click anywhere else |
+
+The panel looks and behaves like the screenshots panel. It has the keyboard while it is open and gives it back when it closes, and it closes whenever your attention goes elsewhere.
+
+- **What is kept.** Text, with its formatting where the app you copied from offered rich text. Pictures. Files, as references to them, not their contents. Copying the same thing again moves its entry to the top.
+- **What is not kept.** Anything a password manager or similar marks as concealed, transient or auto-generated (the [nspasteboard.org](http://nspasteboard.org) marks): Cutter looks at the mark and leaves the copy unread. Formats private to one app, so a copy from a spreadsheet, say, comes back as text. What was on the clipboard before Cutter started. A copy made on another of your devices (Universal Clipboard), which reading would fetch from that device. A single copy larger than 24 MB.
+- **A secret without a mark** is kept like any other text. Take it out with ⌫, or empty the history.
+- **How many.** The newest 100, and at most 128 MB in all; the oldest go first.
+- **Where it is kept.** In memory only. Nothing of the history is written to disk, and it is gone when Cutter quits.
+- **Pasting.** Return puts the entry on the clipboard, closes the panel and pastes: Cutter presses the Paste item in the Edit menu of the app in front, which it finds by the mark macOS puts on that item, and sends ⌘V only in an app without one. The entry stays on the clipboard afterwards, as if you had just copied it. Pasting takes the Accessibility access Cutter already has; without it Return only puts the entry on the clipboard, for you to paste.
+- **Permission to read the clipboard.** Recent versions of macOS can ask before an app reads the clipboard on its own, with a setting for each app under System Settings > Privacy & Security > Paste from Other Apps. Cutter reads what you copied only while that setting allows it without asking. Until then it looks at nothing but the clipboard's change count, keeps no history, and says so in the panel, where one press of Return makes macOS ask once, which is also what gets Cutter listed in that setting. Cutter may have to be quit and opened again after the setting is changed.
+- **The log** has counts, kinds and sizes. Nothing that was copied is ever in it.
+
 ## Shortcuts and other apps
 
 A shortcut belongs to Cutter while Cutter runs: the frontmost app no longer receives it. Control+Option with Return or an arrow is free in macOS and in most apps, with two exceptions worth knowing:
@@ -73,7 +98,7 @@ A shortcut belongs to Cutter while Cutter runs: the frontmost app no longer rece
 - VoiceOver uses Control+Option as its modifier, and Control+Option+arrows move its cursor. If you use VoiceOver, pick other shortcuts.
 - Rectangle and Magnet use the same combinations by default. Run only one of them with these shortcuts.
 
-⌃⌥S and ⌃⌥E are letter keys, and some apps have a use of their own for one of them. Such an app no longer receives it while Cutter runs; give the action other keys in Settings if that is in your way.
+⌃⌥S, ⌃⌥E and ⌃⌥V are letter keys, and some apps have a use of their own for one of them. Such an app no longer receives it while Cutter runs; give the action other keys in Settings if that is in your way.
 
 macOS does not tell an app that another app has registered the same shortcut, so Cutter cannot warn about such a clash. If a shortcut does nothing or does the wrong thing, look for another app using it.
 
@@ -92,7 +117,7 @@ Run the tests with `./scripts/test.sh`.
 
 ## First run
 
-Cutter needs Accessibility access to move other apps' windows. On first launch it opens its settings window and explains this. Click **Open Accessibility Settings…**, turn on Cutter in the list, and the shortcuts start working without a relaunch. Until then Cutter registers none of its window shortcuts, so it does not swallow key presses it cannot act on. Showing the recent screenshots and opening the emoji picker work without it.
+Cutter needs Accessibility access to move other apps' windows. On first launch it opens its settings window and explains this. Click **Open Accessibility Settings…**, turn on Cutter in the list, and the shortcuts start working without a relaunch. Until then Cutter registers none of its window shortcuts, so it does not swallow key presses it cannot act on. Showing the recent screenshots, opening the emoji picker and showing the clipboard history work without it; pasting from the history does not.
 
 Cutter has no Dock icon. Open its settings from the menu bar icon, or by opening the app again while it runs.
 
@@ -129,8 +154,8 @@ Add a case to `WindowAction` in `Sources/CutterCore/WindowAction.swift` with a t
 
 ## Layout
 
-- `Sources/CutterCore`: actions, frame math, the shortcut model and its storage, and the rules for finding screenshots. No AppKit; covered by unit tests.
-- `Sources/Cutter`: the app. Global shortcuts (`HotKeyCenter`), window control through the Accessibility API (`WindowManager`), the permission flow, the menu, the settings window, the screenshots panel (`ScreenshotPanelController`) and the emoji picker (`EmojiPicker`).
+- `Sources/CutterCore`: actions, frame math, the shortcut model and its storage, the rules for finding screenshots, and the clipboard history with its rules for what is kept. No AppKit; covered by unit tests.
+- `Sources/Cutter`: the app. Global shortcuts (`HotKeyCenter`), window control through the Accessibility API (`WindowManager`), the permission flow, the menu, the settings window, the screenshots panel (`ScreenshotPanelController`), the emoji picker (`EmojiPicker`) and the clipboard history (`ClipboardRecorder`, `ClipboardPanelController`, `ClipboardPaster`).
 - `Sources/CutterDemo`: draws the animation above, `docs/demo.gif`, off-screen. Run `./scripts/make-demo.sh` to regenerate it after changing the placements or the default shortcuts; add `--mp4 <file>` for an H.264 movie as well.
 - `scripts`: building, signing and testing. `make-icon.swift` draws `Support/AppIcon.icns`.
 
