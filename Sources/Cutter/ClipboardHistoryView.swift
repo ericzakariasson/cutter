@@ -58,11 +58,93 @@ final class ClipboardThumbnails {
     }
 }
 
+/// What a row says about its entry besides the picture: what the entry is, in a
+/// person's terms, and which app it came from. Both are worked out once and kept.
+///
+/// Everything comes from the entry itself and from this Mac: the app's name and icon
+/// are read from the installed app. Nothing is looked up on the network, so a copied
+/// link is never sent anywhere to learn its title or its site's icon.
+final class ClipboardRowDetails {
+    struct App {
+        var name: String
+        var icon: NSImage?
+    }
+
+    /// The user's home folder, shown as `~` in the folder of a copied file.
+    var home: String? = NSHomeDirectory()
+    /// The name and icon of the app with this bundle identifier, if it is installed.
+    var lookUp: (String) -> App? = ClipboardRowDetails.installedApp
+
+    private var summaries: [ClipboardEntry.ID: ClipboardSummary] = [:]
+    private var apps: [String: App?] = [:]
+
+    func summary(for entry: ClipboardEntry) -> ClipboardSummary {
+        if let summary = summaries[entry.id] {
+            return summary
+        }
+        // Entries come and go; what is kept for them need not outgrow the history.
+        if summaries.count > 400 {
+            summaries.removeAll()
+        }
+        let summary = ClipboardSummary(entry, home: home)
+        summaries[entry.id] = summary
+        return summary
+    }
+
+    func app(for entry: ClipboardEntry) -> App? {
+        guard let source = entry.source else {
+            return nil
+        }
+        if let known = apps[source] {
+            return known
+        }
+        let app = lookUp(source)
+        apps[source] = app
+        return app
+    }
+
+    static func installedApp(_ bundleIdentifier: String) -> App? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
+            return nil
+        }
+        var name = FileManager.default.displayName(atPath: url.path)
+        if name.hasSuffix(".app") {
+            name.removeLast(4)
+        }
+        return App(name: name, icon: NSWorkspace.shared.icon(forFile: url.path))
+    }
+
+    /// The row's two lines: what it is, then its kind, where it came from and its age.
+    func text(for entry: ClipboardEntry, now: Date) -> (title: String, detail: String) {
+        let summary = summary(for: entry)
+        var kind = summary.kind
+        if summary.flavor == .picture, let data = entry.image?.data, let size = ClipboardThumbnails.pixelSize(of: data) {
+            kind = "\(size.width) × \(size.height) pixels"
+        }
+        let parts = [kind, app(for: entry)?.name, Self.age(of: entry.date, now: now)].compactMap { $0 }
+        return (summary.title, parts.joined(separator: " · "))
+    }
+
+    static func age(of date: Date, now: Date) -> String {
+        let seconds = now.timeIntervalSince(date)
+        switch seconds {
+        case ..<10: return "just now"
+        case ..<60: return "\(Int(seconds)) seconds ago"
+        case ..<120: return "1 minute ago"
+        case ..<3600: return "\(Int(seconds / 60)) minutes ago"
+        case ..<7200: return "1 hour ago"
+        case ..<86400: return "\(Int(seconds / 3600)) hours ago"
+        default: return "\(Int(seconds / 86400)) days ago"
+        }
+    }
+}
+
 /// The contents of the clipboard-history panel: what was copied, newest first, one row
 /// each. The panel's surface, glass or blur, is the same as the screenshots panel's.
 struct ClipboardHistoryView: View {
     @ObservedObject var model: ClipboardPanelModel
     let thumbnails: ClipboardThumbnails
+    var details = ClipboardRowDetails()
     /// A plain background for drawing the view off-screen, where the panel's surface is
     /// not available.
     var opaqueBackground = false
@@ -158,6 +240,7 @@ struct ClipboardHistoryView: View {
                             entry: entry,
                             isSelected: model.selectedID == entry.id,
                             thumbnails: thumbnails,
+                            details: details,
                             now: now
                         )
                         .id(entry.id)
@@ -258,30 +341,49 @@ struct ClipboardHistoryView: View {
     }
 }
 
-/// One entry: a picture or symbol for what it is, the start of it, and when it was copied.
+/// One entry: a picture that says what kind of thing it is, with the icon of the app it
+/// came from at its corner; a title in a person's terms; and below that its kind, the
+/// app's name and how long ago it was copied.
 private struct ClipboardRow: View {
     let entry: ClipboardEntry
     let isSelected: Bool
     let thumbnails: ClipboardThumbnails
+    let details: ClipboardRowDetails
     let now: Date
 
     @State private var image: NSImage?
     @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            picture
+        let summary = details.summary(for: entry)
+        let text = details.text(for: entry, now: now)
+        return HStack(spacing: 12) {
+            picture(for: summary.flavor)
                 .frame(width: ClipboardHistoryView.pictureSize, height: ClipboardHistoryView.pictureSize)
+                .overlay(alignment: .bottomTrailing) {
+                    if let icon = details.app(for: entry)?.icon {
+                        // Which app it was copied in.
+                        Image(nsImage: icon)
+                            .resizable()
+                            .frame(width: 20, height: 20)
+                            .offset(x: 7, y: 6)
+                    }
+                }
             VStack(alignment: .leading, spacing: 2) {
-                Text(Self.title(for: entry))
+                Text(text.title)
                     .font(.body)
-                    .lineLimit(2)
+                    // An address is cut in the middle, so that both the site and the end
+                    // of it stay; other text runs on to a second line.
+                    .lineLimit(summary.flavor == .link ? 1 : 2)
+                    .truncationMode(summary.flavor == .link ? .middle : .tail)
                     .foregroundStyle(isSelected ? Color(nsColor: .alternateSelectedControlTextColor) : Color.primary)
-                Text(Self.detail(for: entry, now: now))
+                Text(text.detail)
                     .font(.caption)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                     .foregroundStyle(isSelected ? Color(nsColor: .alternateSelectedControlTextColor).opacity(0.8) : Color.secondary)
             }
+            .padding(.leading, 4)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
@@ -296,13 +398,14 @@ private struct ClipboardRow: View {
         .onHover { isHovered = $0 }
         .onAppear(perform: loadThumbnail)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(Self.title(for: entry)), \(Self.detail(for: entry, now: now))")
+        .accessibilityLabel("\(text.title), \(text.detail)")
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
-    @ViewBuilder private var picture: some View {
-        switch entry.kind {
-        case .image:
+    @ViewBuilder
+    private func picture(for flavor: ClipboardSummary.Flavor) -> some View {
+        switch flavor {
+        case .picture:
             if let image = thumbnails.cached(entry) ?? image {
                 Image(nsImage: image)
                     .resizable()
@@ -313,7 +416,7 @@ private struct ClipboardRow: View {
                             .strokeBorder(.separator, lineWidth: 0.5)
                     )
             } else {
-                symbol("photo")
+                tile("photo", tint: .purple)
             }
         case .files:
             if let file = entry.fileURLs.first {
@@ -321,17 +424,34 @@ private struct ClipboardRow: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
             } else {
-                symbol("doc")
+                tile("doc", tint: .gray)
             }
+        case .color(let color):
+            // The colour itself.
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color(.sRGB, red: color.red, green: color.green, blue: color.blue, opacity: color.alpha))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(.separator, lineWidth: 1)
+                )
+                .padding(2)
+        case .link:
+            tile("link", tint: .blue)
         case .text:
-            symbol("text.alignleft")
+            tile("text.alignleft", tint: .gray)
         }
     }
 
-    private func symbol(_ name: String) -> some View {
-        Image(systemName: name)
-            .font(.system(size: 20))
-            .foregroundStyle(isSelected ? Color(nsColor: .alternateSelectedControlTextColor) : Color.secondary)
+    /// A symbol for the kind on a tile of the kind's colour.
+    private func tile(_ symbol: String, tint: Color) -> some View {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(isSelected ? AnyShapeStyle(Color.white.opacity(0.22)) : AnyShapeStyle(tint.opacity(0.16)))
+            .overlay(
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(isSelected ? Color(nsColor: .alternateSelectedControlTextColor) : tint)
+            )
+            .padding(2)
     }
 
     private func loadThumbnail() {
@@ -346,67 +466,5 @@ private struct ClipboardRow: View {
                 image = loaded
             }
         }
-    }
-
-    /// The start of the text, the file's name, or what the picture is.
-    static func title(for entry: ClipboardEntry) -> String {
-        switch entry.kind {
-        case .text:
-            let preview = entry.textPreview()
-            return preview.isEmpty ? "Blank text" : preview
-        case .image:
-            return "Picture"
-        case .files:
-            let files = entry.fileURLs
-            switch files.count {
-            case 0: return "File"
-            case 1: return files[0].lastPathComponent
-            default: return "\(files.count) files: " + files.map(\.lastPathComponent).joined(separator: ", ")
-            }
-        }
-    }
-
-    /// How much of it there is, and how long ago it was copied.
-    static func detail(for entry: ClipboardEntry, now: Date) -> String {
-        let what: String
-        switch entry.kind {
-        case .text:
-            let count = entry.text?.count ?? 0
-            what = count == 1 ? "1 character" : "\(count) characters"
-        case .image:
-            if let data = entry.image?.data, let size = ClipboardThumbnails.pixelSize(of: data) {
-                what = "\(size.width) × \(size.height) pixels"
-            } else {
-                what = ClipboardRecorder.size(entry.byteCount)
-            }
-        case .files:
-            let files = entry.fileURLs
-            if files.count == 1, let file = files.first {
-                what = (file.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
-            } else {
-                what = "Files"
-            }
-        }
-        return "\(what) · \(age(of: entry.date, now: now))"
-    }
-
-    static func age(of date: Date, now: Date) -> String {
-        let seconds = now.timeIntervalSince(date)
-        switch seconds {
-        case ..<10: return "just now"
-        case ..<60: return "\(Int(seconds)) seconds ago"
-        case ..<120: return "1 minute ago"
-        case ..<3600: return "\(Int(seconds / 60)) minutes ago"
-        case ..<7200: return "1 hour ago"
-        case ..<86400: return "\(Int(seconds / 3600)) hours ago"
-        default: return "\(Int(seconds / 86400)) days ago"
-        }
-    }
-}
-
-extension ClipboardHistoryView {
-    /// The row's two lines, for tests.
-    static func rowText(for entry: ClipboardEntry, now: Date) -> (title: String, detail: String) {
-        (ClipboardRow.title(for: entry), ClipboardRow.detail(for: entry, now: now))
     }
 }

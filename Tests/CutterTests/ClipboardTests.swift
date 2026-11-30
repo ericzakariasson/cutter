@@ -42,6 +42,7 @@ private final class Copies {
     let pasteboard = NSPasteboard.withUniqueName()
     var access = ClipboardAccess.allowed
     var time = Date(timeIntervalSinceReferenceDate: 1_000)
+    var frontApp: String?
     var log: [String] = []
     private(set) var recorder: ClipboardRecorder!
 
@@ -53,6 +54,7 @@ private final class Copies {
         var environment = ClipboardRecorder.Environment()
         environment.access = { [unowned self] _ in access }
         environment.now = { [unowned self] in time }
+        environment.frontApp = { [unowned self] in frontApp }
         environment.log = { [unowned self] in log.append($0) }
         recorder = ClipboardRecorder(pasteboard: pasteboard, limits: limits, environment: environment)
     }
@@ -127,6 +129,19 @@ private let utf8 = "public.utf8-plain-text"
         #expect(entry.items.count == 1)
         #expect(entry.items[0].map(\.type) == [utf8, "public.rtf", "public.html"])
         #expect(Set(copy.requests) == [utf8, "public.rtf", "public.html"])
+    }
+
+    /// A copied link can carry its address and its own name beside the text.
+    @Test func aLinkKeepsItsAddressAndItsName() throws {
+        let copy = LazyCopy([
+            utf8: Data("https://example.com/a".utf8),
+            "public.url": Data("https://example.com/a".utf8),
+            "public.url-name": Data("A made-up page".utf8),
+        ])
+        let entry = try entry(read { copy.put(on: $0) })
+        #expect(entry.kind == .text)
+        #expect(entry.items[0].map(\.type) == [utf8, "public.url", "public.url-name"])
+        #expect(entry.string(of: "public.url-name") == "A made-up page")
     }
 
     @Test func aPictureBecomesAnImageEntry() throws {
@@ -295,6 +310,60 @@ private let utf8 = "public.utf8-plain-text"
         copies.copy("copied once allowed")
         #expect(copies.texts == ["copied once allowed"])
         #expect(copies.recorder.access == .allowed)
+    }
+
+    // MARK: Where a copy came from
+
+    /// The app in front when the copy is seen is taken to be where it came from.
+    @Test func theAppInFrontIsKeptWithTheEntry() {
+        let copies = Copies()
+        copies.frontApp = "com.apple.Safari"
+        copies.copy("one")
+        copies.frontApp = "com.apple.Notes"
+        copies.copy("two")
+        copies.frontApp = nil
+        copies.copy("three")
+        #expect(copies.recorder.history.entries.map(\.source) == [nil, "com.apple.Notes", "com.apple.Safari"])
+    }
+
+    /// An app can say on the copy which app it is from; that counts before the guess.
+    @Test func aCopyThatNamesItsSourceIsBelieved() {
+        let copies = Copies()
+        copies.frontApp = "com.apple.finder"
+        let item = NSPasteboardItem()
+        item.setString("made-up", forType: .string)
+        item.setString("com.apple.TextEdit", forType: NSPasteboard.PasteboardType("org.nspasteboard.source"))
+        copies.pasteboard.clearContents()
+        copies.pasteboard.writeObjects([item])
+        copies.look()
+        #expect(copies.recorder.history.entries.first?.source == "com.apple.TextEdit")
+        // The mark is read for what it says and is not kept as part of the copy.
+        #expect(copies.recorder.history.entries.first?.items == [[.init(type: utf8, data: Data("made-up".utf8))]])
+    }
+
+    /// Copied again in another app, the entry moves to the top and says where it was
+    /// copied last.
+    @Test func aRepeatedCopySaysWhereItWasCopiedLast() {
+        let copies = Copies()
+        copies.frontApp = "com.apple.Safari"
+        copies.copy("same")
+        copies.frontApp = "com.apple.Notes"
+        copies.copy("same")
+        #expect(copies.recorder.history.entries.map(\.source) == ["com.apple.Notes"])
+    }
+
+    /// Where a copy came from stays with the entry, in memory. It is not logged.
+    @Test func theSourceAppIsNotLogged() {
+        let copies = Copies()
+        copies.frontApp = "com.apple.Safari"
+        copies.copy("made-up")
+        copies.copy("made-up")
+        copies.recorder.clear()
+        #expect(!copies.log.isEmpty)
+        for line in copies.log {
+            #expect(!line.contains("Safari"))
+            #expect(!line.contains("com.apple"))
+        }
     }
 
     @Test func aMarkedCopyIsNotKeptAndTheNextOneIs() {
@@ -792,36 +861,104 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
         #expect(command(51, "", [.command]) == nil)
     }
 
-    @Test func theRowsSayWhatAnEntryIsAndHowOldItIs() throws {
-        let now = Date(timeIntervalSinceReferenceDate: 9_000)
-        func entry(_ kind: ClipboardEntry.Kind, _ type: String, _ data: Data, secondsAgo: TimeInterval) -> ClipboardEntry {
-            ClipboardEntry(date: now.addingTimeInterval(-secondsAgo), kind: kind, items: [[.init(type: type, data: data)]])
-        }
-
-        let text = ClipboardHistoryView.rowText(for: entry(.text, utf8, Data("  made-up\ntext ".utf8), secondsAgo: 3), now: now)
-        #expect(text.title == "made-up text")
-        #expect(text.detail == "15 characters · just now")
-
-        let blank = ClipboardHistoryView.rowText(for: entry(.text, utf8, Data(" ".utf8), secondsAgo: 45), now: now)
-        #expect(blank.title == "Blank text")
-        #expect(blank.detail == "1 character · 45 seconds ago")
-
-        let png = try picture(width: 60, height: 40, as: .png)
-        let image = ClipboardHistoryView.rowText(for: entry(.image, "public.png", png, secondsAgo: 5 * 60), now: now)
-        #expect(image.title == "Picture")
-        #expect(image.detail == "60 × 40 pixels · 5 minutes ago")
-
-        let file = ClipboardHistoryView.rowText(
-            for: entry(.files, "public.file-url", Data("file:///tmp/made-up/One.txt".utf8), secondsAgo: 3 * 3600),
-            now: now
-        )
-        #expect(file.title == "One.txt")
-        #expect(file.detail == "/tmp/made-up · 3 hours ago")
-
+    @Test func theLabelsCount() {
         #expect(ClipboardHistoryView.countLabel(1) == "1 item")
         #expect(ClipboardHistoryView.countLabel(12) == "12 items")
         #expect(ClipboardHistoryView.notRecordingLabel(notKept: 0) == "Not recording")
         #expect(ClipboardHistoryView.notRecordingLabel(notKept: 3) == "Not recording · 3 copies not kept")
+    }
+}
+
+/// What a row says: a title in a person's terms, then the kind, the app it came from
+/// and its age. The apps named here are made up or ship with macOS.
+@MainActor
+@Suite struct ClipboardRowTests {
+    private let now = Date(timeIntervalSinceReferenceDate: 9_000)
+
+    private func details(apps: [String: String] = ["com.apple.Safari": "Safari", "com.apple.Notes": "Notes"]) -> ClipboardRowDetails {
+        let details = ClipboardRowDetails()
+        details.home = "/Users/sample"
+        details.lookUp = { apps[$0].map { ClipboardRowDetails.App(name: $0, icon: nil) } }
+        return details
+    }
+
+    private func entry(
+        _ kind: ClipboardEntry.Kind, _ type: String, _ data: Data, secondsAgo: TimeInterval, from source: String? = nil
+    ) -> ClipboardEntry {
+        ClipboardEntry(date: now.addingTimeInterval(-secondsAgo), kind: kind, items: [[.init(type: type, data: data)]], source: source)
+    }
+
+    @Test func aLinkShowsItsSiteThenWhatTellsItApartAndWhereItWasCopied() {
+        let link = entry(.text, utf8, Data("https://www.example.com/guides/setup".utf8), secondsAgo: 120, from: "com.apple.Safari")
+        let text = details().text(for: link, now: now)
+        #expect(text.title == "example.com › guides/setup")
+        #expect(text.detail == "Link · Safari · 2 minutes ago")
+    }
+
+    @Test func textShowsItsFirstMeaningfulLineAndItsLength() {
+        let note = entry(.text, utf8, Data("\n  made-up\ttext \nand more".utf8), secondsAgo: 3, from: "com.apple.Notes")
+        let text = details().text(for: note, now: now)
+        #expect(text.title == "made-up text")
+        #expect(text.detail == "Text, 2 lines · Notes · just now")
+    }
+
+    @Test func aPictureShowsItsSize() throws {
+        let png = try picture(width: 60, height: 40, as: .png)
+        let text = details().text(for: entry(.image, "public.png", png, secondsAgo: 5 * 60), now: now)
+        #expect(text.title == "Picture")
+        #expect(text.detail == "60 × 40 pixels · 5 minutes ago")
+    }
+
+    @Test func aFileShowsItsNameAndItsFolderWithTheHomeFolderShortened() {
+        let file = entry(.files, "public.file-url", Data("file:///Users/sample/Desktop/One.txt".utf8), secondsAgo: 3 * 3600)
+        let text = details().text(for: file, now: now)
+        #expect(text.title == "One.txt")
+        #expect(text.detail == "File in ~/Desktop · 3 hours ago")
+    }
+
+    /// An app that is not on this Mac, or a copy whose app is not known, is left out of
+    /// the line; nothing is put in its place.
+    @Test func anUnknownSourceIsLeftOut() {
+        let unknown = entry(.text, utf8, Data("made-up".utf8), secondsAgo: 45, from: "com.example.not-installed")
+        #expect(details().text(for: unknown, now: now).detail == "Text · 45 seconds ago")
+        #expect(details().app(for: unknown) == nil)
+        let none = entry(.text, utf8, Data("made-up".utf8), secondsAgo: 45)
+        #expect(details().text(for: none, now: now).detail == "Text · 45 seconds ago")
+    }
+
+    @Test func eachAppIsLookedUpOnce() {
+        var lookups = 0
+        let details = ClipboardRowDetails()
+        details.lookUp = { _ in
+            lookups += 1
+            return ClipboardRowDetails.App(name: "Safari", icon: nil)
+        }
+        let first = entry(.text, utf8, Data("one".utf8), secondsAgo: 1, from: "com.apple.Safari")
+        let second = entry(.text, utf8, Data("two".utf8), secondsAgo: 2, from: "com.apple.Safari")
+        _ = details.text(for: first, now: now)
+        _ = details.text(for: second, now: now)
+        _ = details.text(for: first, now: now)
+        #expect(lookups == 1)
+    }
+
+    /// The real lookup reads the name and icon of an installed app. Finder is on every Mac.
+    @Test func anInstalledAppHasANameAndAnIcon() throws {
+        let finder = try #require(ClipboardRowDetails.installedApp("com.apple.finder"))
+        #expect(finder.name == "Finder")
+        #expect(finder.icon != nil)
+        #expect(ClipboardRowDetails.installedApp("com.example.not-installed") == nil)
+    }
+
+    @Test func agesReadAsAges() {
+        func age(_ seconds: TimeInterval) -> String {
+            ClipboardRowDetails.age(of: now.addingTimeInterval(-seconds), now: now)
+        }
+        #expect(age(2) == "just now")
+        #expect(age(59) == "59 seconds ago")
+        #expect(age(60) == "1 minute ago")
+        #expect(age(150) == "2 minutes ago")
+        #expect(age(3_700) == "1 hour ago")
+        #expect(age(2 * 86_400) == "2 days ago")
     }
 }
 

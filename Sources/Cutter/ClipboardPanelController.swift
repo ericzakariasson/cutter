@@ -22,6 +22,7 @@ final class ClipboardPanelController: KeyboardPanelController {
     }
 
     private let thumbnails = ClipboardThumbnails()
+    private let details = ClipboardRowDetails()
     private let opened = OpenedAt()
 
     init(recorder: ClipboardRecorder, paster: ClipboardPaster = ClipboardPaster()) {
@@ -51,7 +52,7 @@ final class ClipboardPanelController: KeyboardPanelController {
     }
 
     override func makeContent() -> (view: NSView, size: CGSize) {
-        (NSHostingView(rootView: ClipboardPanelContent(model: model, thumbnails: thumbnails, opened: opened)), ClipboardHistoryView.size)
+        (NSHostingView(rootView: ClipboardPanelContent(model: model, thumbnails: thumbnails, details: details, opened: opened)), ClipboardHistoryView.size)
     }
 
     override func handleKey(_ event: NSEvent) -> Bool {
@@ -71,9 +72,10 @@ final class OpenedAt: ObservableObject {
 private struct ClipboardPanelContent: View {
     @ObservedObject var model: ClipboardPanelModel
     let thumbnails: ClipboardThumbnails
+    let details: ClipboardRowDetails
     @ObservedObject var opened: OpenedAt
 
     var body: some View {
-        ClipboardHistoryView(model: model, thumbnails: thumbnails, now: opened.date)
+        ClipboardHistoryView(model: model, thumbnails: thumbnails, details: details, now: opened.date)
     }
 }

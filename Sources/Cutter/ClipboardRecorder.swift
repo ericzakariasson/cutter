@@ -52,7 +52,9 @@ enum ClipboardReader {
         case empty
     }
 
-    static func read(_ pasteboard: NSPasteboard, at date: Date) -> Outcome {
+    /// `frontApp` is the bundle identifier of the app in front, which is taken to be
+    /// where the copy came from unless the copy says otherwise itself.
+    static func read(_ pasteboard: NSPasteboard, at date: Date, frontApp: String? = nil) -> Outcome {
         let items = pasteboard.pasteboardItems ?? []
         let offered = items.map { $0.types.map(\.rawValue) }
         let all = (pasteboard.types ?? []).map(\.rawValue) + offered.flatMap { $0 }
@@ -92,7 +94,13 @@ enum ClipboardReader {
         guard !kept.isEmpty else {
             return .empty
         }
-        return .entry(ClipboardEntry(date: date, kind: plan.kind, items: kept))
+        // Some apps say on the copy which app it is from; that is better than a guess.
+        var source = frontApp
+        if all.contains(ClipboardRules.sourceMark),
+           let named = pasteboard.string(forType: NSPasteboard.PasteboardType(ClipboardRules.sourceMark)), !named.isEmpty {
+            source = named
+        }
+        return .entry(ClipboardEntry(date: date, kind: plan.kind, items: kept, source: source))
     }
 
     /// A TIFF, which is how many apps hand over a picture, is several times the size of
@@ -150,6 +158,9 @@ final class ClipboardRecorder: ObservableObject {
     struct Environment {
         var access: (NSPasteboard) -> ClipboardAccess = ClipboardAccess.current(for:)
         var now: () -> Date = { Date() }
+        /// The bundle identifier of the app in front. Kept with the entry, in memory, to
+        /// show where it came from; never logged.
+        var frontApp: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
         /// Counts, kinds, sizes and ages. Never what was copied.
         var log: (String) -> Void = { NSLog("Cutter: clipboard history: %@", $0) }
     }
@@ -242,7 +253,7 @@ final class ClipboardRecorder: ObservableObject {
     }
 
     private func record(at count: Int) {
-        let outcome = ClipboardReader.read(pasteboard, at: environment.now())
+        let outcome = ClipboardReader.read(pasteboard, at: environment.now(), frontApp: environment.frontApp())
         // Copied again while it was being read: the next look takes the newer one.
         guard pasteboard.changeCount == count else {
             return
@@ -280,7 +291,7 @@ final class ClipboardRecorder: ObservableObject {
         environment.log("reading once at the user's request, so that macOS asks")
         let count = pasteboard.changeCount
         seenChangeCount = count
-        let outcome = ClipboardReader.read(pasteboard, at: environment.now())
+        let outcome = ClipboardReader.read(pasteboard, at: environment.now(), frontApp: environment.frontApp())
         let after = environment.access(pasteboard)
         if before == .asks(listed: false), after == .asks(listed: false) {
             // It said it would ask and it did not: this macOS does not ask.

@@ -33,12 +33,17 @@ public struct ClipboardEntry: Identifiable, Equatable, Codable, Sendable {
     public var kind: Kind
     /// The formats kept of each item, in the items' order.
     public var items: [[Representation]]
+    /// The bundle identifier of the app the copy came from, as far as that can be told:
+    /// the app that said so itself, or the app in front when the copy was seen. It is
+    /// for showing where an entry came from, and is no part of what the entry holds.
+    public var source: String?
 
-    public init(id: UUID = UUID(), date: Date, kind: Kind, items: [[Representation]]) {
+    public init(id: UUID = UUID(), date: Date, kind: Kind, items: [[Representation]], source: String? = nil) {
         self.id = id
         self.date = date
         self.kind = kind
         self.items = items
+        self.source = source
     }
 
     public var byteCount: Int {
@@ -146,6 +151,7 @@ public struct ClipboardHistory: Equatable, Codable, Sendable {
             // The same thing copied again: the entry it already has comes to the top.
             var known = entries.remove(at: index)
             known.date = entry.date
+            known.source = entry.source ?? known.source
             entries.insert(known, at: 0)
             return .movedToTop
         }
@@ -179,8 +185,13 @@ public struct ClipboardHistory: Equatable, Codable, Sendable {
 public enum ClipboardRules {
     public static let plainText = "public.utf8-plain-text"
     public static let fileURL = "public.file-url"
-    /// Kept with the plain text when offered, so that formatting and links survive.
-    public static let richTextTypes = ["public.rtf", "public.html", "public.url"]
+    /// Kept with the plain text when offered, so that formatting and links survive. A
+    /// copied link can carry its own name, the words that were linked.
+    public static let richTextTypes = ["public.rtf", "public.html", "public.url", "public.url-name"]
+    public static let url = "public.url"
+    public static let urlName = "public.url-name"
+    /// Where an app says which app a copy comes from (see nspasteboard.org).
+    public static let sourceMark = "org.nspasteboard.source"
     /// In order of preference: of the formats a picture is offered in, the first is kept.
     public static let imageTypes = ["public.png", "public.jpeg", "public.heic", "com.compuserve.gif", "public.tiff"]
 

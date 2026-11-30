@@ -82,6 +82,20 @@ While Cutter runs it remembers what you copy. ⌃⌥V, or Show Clipboard History
 
 The panel looks and behaves like the screenshots panel. It has the keyboard while it is open and gives it back when it closes, and it closes whenever your attention goes elsewhere.
 
+Each row says what the copy is and where it came from:
+
+| The copy | Picture | Title | Below it |
+| --- | --- | --- | --- |
+| A web address | A link symbol | The site, then the part of the address that tells it from others: `example.com › guides/setup`. The link's own name instead, when the copy carried one | Link, the site if the title is a name, the app, the age |
+| Text | A text symbol | Its first line that says something | Text and its number of lines, the app, the age |
+| A colour written out, such as `#FF9F0A` or `rgb(255, 159, 10)` | The colour | The colour as written | Color, the app, the age |
+| A picture | The picture, small | Picture | Its size in pixels, the app, the age |
+| Files | The file's icon | The file names | How many and in which folder, the app, the age |
+
+The small icon at the corner of the picture is the app the copy was made in: the app that was in front when Cutter saw the copy, or the app the copy names itself. Cutter keeps that with the entry, in memory, and does not log it.
+
+Nothing is looked up to describe a copy. Titles come from the copy itself, icons from the apps and files on your Mac. A copied link is never sent anywhere, so a row does not show the title of the page it leads to or the site's icon.
+
 - **What is kept.** Text, with its formatting where the app you copied from offered rich text. Pictures. Files, as references to them, not their contents. Copying the same thing again moves its entry to the top.
 - **What is not kept.** Anything a password manager or similar marks as concealed, transient or auto-generated (the [nspasteboard.org](http://nspasteboard.org) marks): Cutter looks at the mark and leaves the copy unread. Formats private to one app, so a copy from a spreadsheet, say, comes back as text. What was on the clipboard before Cutter started. A copy made on another of your devices (Universal Clipboard), which reading would fetch from that device. A single copy larger than 24 MB.
 - **A secret without a mark** is kept like any other text. Take it out with ⌫, or empty the history.
