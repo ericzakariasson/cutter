@@ -166,6 +166,7 @@ struct ClipboardHistoryView: View {
         }
         .frame(width: Self.size.width, height: Self.size.height)
         .background(opaqueBackground ? Color(nsColor: .windowBackgroundColor) : Color.clear)
+        .withoutAnimations()
     }
 
     private var header: some View {
@@ -266,9 +267,7 @@ struct ClipboardHistoryView: View {
             }
             .onChange(of: model.selectedID) { selected in
                 if let selected {
-                    withAnimation(.easeOut(duration: 0.12)) {
-                        proxy.scrollTo(selected)
-                    }
+                    proxy.scrollTo(selected)
                 }
             }
         }

@@ -26,7 +26,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         model.recorder.cancel()
     }
 
-    private func makeWindow() -> NSWindow {
+    func makeWindow() -> NSWindow {
         let screenHeight = NSScreen.main?.visibleFrame.height ?? 800
         let view = SettingsView(
             model: model,
@@ -40,6 +40,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
         let window = NSWindow(contentViewController: hostingController)
         window.title = "Cutter Settings"
+        // Shown and closed at once, like everything of Cutter's.
+        window.animationBehavior = .none
         window.styleMask = [.titled, .closable, .miniaturizable]
         window.isReleasedWhenClosed = false
         window.delegate = self

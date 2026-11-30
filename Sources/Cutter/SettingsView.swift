@@ -44,6 +44,7 @@ struct SettingsView: View {
                     Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
                 })
         }
+        .withoutAnimations()
         .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
         .frame(width: Self.width, height: min(contentHeight, maxHeight))
     }

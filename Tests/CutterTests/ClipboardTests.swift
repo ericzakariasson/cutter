@@ -1067,6 +1067,16 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
         #expect(session.controller.isOpen)
     }
 
+    /// Nothing of Cutter's fades, scales or slides: its windows are there at once and
+    /// gone at once.
+    @Test func neitherPanelNorTheMarkupWindowAnimates() {
+        let session = Session()
+        #expect(session.controller.makePanel().animationBehavior == .none)
+        #expect(ScreenshotPanelController().makePanel().animationBehavior == .none)
+        let markup = ScreenshotMarkupController().makeWindow(for: NSImage(size: NSSize(width: 300, height: 200)))
+        #expect(markup.animationBehavior == .none)
+    }
+
     @Test func thePanelIsBuiltWithTheSameSurfaceAsTheScreenshotsPanel() throws {
         let session = Session()
         let panel = session.controller.makePanel()

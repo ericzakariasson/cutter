@@ -22,6 +22,8 @@ The animation is drawn by `./scripts/make-demo.sh` from the app's own placement 
 
 Every shortcut can be changed or removed in the settings window. With several displays, a placement applies to the display the window is on.
 
+Nothing of Cutter's animates. Its panels and windows are there at once and gone at once, the selection jumps, and lists change without anything sliding or fading. What still moves belongs to macOS: its menus, the Markup editor, the emoji picker, and the glass the panels are made of.
+
 macOS draws the shortcut glyphs in Cutter's menu, and on macOS 26 it draws arrow keys as filled triangles, so the menu shows ⌃⌥◀ where Settings shows ⌃⌥←.
 
 ## Moving between displays

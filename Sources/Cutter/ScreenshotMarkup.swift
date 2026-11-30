@@ -374,6 +374,8 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
             defer: false
         )
         window.title = "Markup"
+        // It takes the panel's place at once, and is gone at once.
+        window.animationBehavior = .none
         window.contentView = content
         window.contentMinSize = NSSize(width: 420, height: 300)
         window.isReleasedWhenClosed = false

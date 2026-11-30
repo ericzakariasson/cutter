@@ -98,6 +98,7 @@ struct ScreenshotBrowserView: View {
         layout
             .frame(width: Self.size.width, height: Self.size.height)
             .background(opaqueBackground ? Color(nsColor: .windowBackgroundColor) : Color.clear)
+            .withoutAnimations()
     }
 
     /// Header, list and footer stacked, with the system's separator lines between them.
@@ -138,8 +139,10 @@ struct ScreenshotBrowserView: View {
     @ViewBuilder private var content: some View {
         switch model.state {
         case .loading:
-            ProgressView()
-                .controlSize(.small)
+            // Words, not a spinner: nothing in the panel moves.
+            Text("Reading the folder…")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         case .loaded:
             grid
         case .empty:
@@ -212,9 +215,7 @@ struct ScreenshotBrowserView: View {
             }
             .onChange(of: model.selectedScreenshot?.url) { selected in
                 if let selected {
-                    withAnimation(.easeOut(duration: 0.12)) {
-                        proxy.scrollTo(selected)
-                    }
+                    proxy.scrollTo(selected)
                 }
             }
         }
@@ -262,6 +263,17 @@ struct ScreenshotBrowserView: View {
         .focusable(false)
         .disabled(model.selectedScreenshot == nil)
         .help(help)
+    }
+}
+
+extension View {
+    /// Nothing inside animates: a change shows at once. Rows come and go, the selection
+    /// moves and the list scrolls without anything sliding or fading.
+    func withoutAnimations() -> some View {
+        transaction { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
     }
 }
 

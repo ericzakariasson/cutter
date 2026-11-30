@@ -273,7 +273,8 @@ class KeyboardPanelController: NSObject, NSWindowDelegate {
         panel.becomesKeyOnlyIfNeeded = false
         panel.isMovableByWindowBackground = false
         panel.isReleasedWhenClosed = false
-        panel.animationBehavior = .utilityWindow
+        // The panel is there at once and gone at once: nothing fades or scales.
+        panel.animationBehavior = .none
         // On whichever Space is in front, and over full-screen apps.
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
         panel.delegate = self
