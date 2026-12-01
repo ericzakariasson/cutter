@@ -7,6 +7,9 @@ final class KeyPanel: NSPanel {
     /// Gets every key press first; returns whether it used it.
     var onKeyDown: ((NSEvent) -> Bool)?
     var onCancel: (() -> Void)?
+    /// Sees the main mouse button go down, move and come up in the panel, before the
+    /// panel's views do. It only looks: the views get the same events afterwards.
+    var onMouse: ((NSEvent) -> Void)?
     /// For tests, which cannot put the panel on screen.
     var holdsKeyboardOverride: Bool?
 
@@ -22,6 +25,9 @@ final class KeyPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, holdsKeyboard, onKeyDown?(event) == true {
             return
+        }
+        if event.type == .leftMouseDown || event.type == .leftMouseDragged || event.type == .leftMouseUp {
+            onMouse?(event)
         }
         super.sendEvent(event)
     }
@@ -54,6 +60,11 @@ final class KeyPanel: NSPanel {
 /// comes forward, and when the Mac sleeps. It never takes the keyboard back by itself
 /// and never makes Cutter the active app.
 ///
+/// A panel can also be set aside: taken off the screen for something that is under way
+/// and whose end decides whether it comes back, a drag out of it for one. A panel set
+/// aside is not open. It holds no keyboard and watches for nothing, and it comes back
+/// only when told to.
+///
 /// A subclass supplies what is in the panel and what its keys do.
 class KeyboardPanelController: NSObject, NSWindowDelegate {
     enum CloseReason: String {
@@ -81,6 +92,8 @@ class KeyboardPanelController: NSObject, NSWindowDelegate {
     var putsThePanelOnScreen = true
 
     private(set) var isOpen = false
+    /// Off the screen for now, to come back or to stay away. Never true while open.
+    private(set) var isSetAside = false
     private(set) var panel: KeyPanel?
     private var clickMonitor: Any?
     private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
@@ -101,6 +114,10 @@ class KeyboardPanelController: NSObject, NSWindowDelegate {
     func handleKey(_ event: NSEvent) -> Bool {
         false
     }
+
+    /// The main mouse button went down, moved or came up in the open panel. The panel's
+    /// views get the event as well.
+    func handleMouse(_ event: NSEvent) {}
 
     /// Brings the panel up. A subclass prepares what it shows and calls `present()`.
     func open() {
@@ -158,6 +175,8 @@ class KeyboardPanelController: NSObject, NSWindowDelegate {
     /// tests can exercise the rules without putting a panel on screen.
     func beginSession() {
         endSession()
+        // Opened afresh while set aside: whatever it was set aside for no longer decides.
+        isSetAside = false
         isOpen = true
         sessionDidBegin()
 
@@ -192,6 +211,57 @@ class KeyboardPanelController: NSObject, NSWindowDelegate {
         endSession()
         if let panel {
             panel.orderOut(nil)
+            giveBackTheKeyboard(after: panel)
+            NSLog("Cutter: %@ closed (%@)", name, reason.rawValue)
+        }
+        onClose?(reason)
+    }
+
+    // MARK: - Setting aside
+
+    /// Takes the open panel off the screen at once, for something whose end decides
+    /// whether it comes back. From here on it is not open: it has given up the keyboard
+    /// and watches for nothing.
+    ///
+    /// Cutter is left as it is. If it is the active app it steps back only once the
+    /// panel is known to stay away, since hiding an app in the middle of its own drag is
+    /// not something to try out on the user.
+    func setAside() {
+        guard isOpen else {
+            return
+        }
+        endSession()
+        isSetAside = true
+        if let panel {
+            panel.orderOut(nil)
+            NSLog("Cutter: %@ set aside", name)
+        }
+    }
+
+    /// Puts a panel that was set aside back where it was, with the keyboard, as it was:
+    /// nothing in it is read again or moved.
+    func comeBack() {
+        guard isSetAside else {
+            return
+        }
+        isSetAside = false
+        if putsThePanelOnScreen, let panel {
+            panel.makeKeyAndOrderFront(nil)
+            if panel.hasShadow {
+                panel.invalidateShadow()
+            }
+            NSLog("Cutter: %@ back%@", name, panel.isKeyWindow ? "" : " without the keyboard; the mouse still works in it")
+        }
+        beginSession()
+    }
+
+    /// A panel that was set aside stays away: it is closed, as after Escape.
+    func stayAway(_ reason: CloseReason) {
+        guard isSetAside else {
+            return
+        }
+        isSetAside = false
+        if let panel {
             giveBackTheKeyboard(after: panel)
             NSLog("Cutter: %@ closed (%@)", name, reason.rawValue)
         }
@@ -286,6 +356,12 @@ class KeyboardPanelController: NSObject, NSWindowDelegate {
                 return false
             }
             return self.handleKey(event)
+        }
+        panel.onMouse = { [weak self] event in
+            guard let self, self.isOpen else {
+                return
+            }
+            self.handleMouse(event)
         }
         panel.contentView = surface
         return panel

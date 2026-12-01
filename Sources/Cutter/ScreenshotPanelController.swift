@@ -1,4 +1,5 @@
 import AppKit
+import CutterCore
 import SwiftUI
 
 /// Shows and hides the recent-screenshots panel.
@@ -6,22 +7,49 @@ import SwiftUI
 /// The panel holds the keyboard while it is open, so the rule here is to let go at the
 /// first sign that the user's attention is elsewhere. It closes when it loses the
 /// keyboard for any reason, on a click anywhere else, when another app comes forward,
-/// when a drag out of it ends, and when reading the folder takes too long. It never
-/// takes the keyboard back by itself and never makes Cutter the active app. The rules
-/// every such panel shares are in `KeyboardPanelController`.
+/// and when reading the folder takes too long. It never makes Cutter the active app.
+/// The rules every such panel shares are in `KeyboardPanelController`.
+///
+/// While a screenshot is dragged out of it, the panel is set aside, so that the
+/// screenshot can be dropped on what lay under it. A drop that is taken leaves it
+/// closed. A drag that nothing takes brings it back as it was, which is the one time
+/// the panel takes the keyboard without being asked for.
 final class ScreenshotPanelController: KeyboardPanelController {
     /// How long the panel waits for the folder to be read before it gives up. Reading
     /// takes milliseconds, except when macOS is asking whether Cutter may read the folder.
     static let loadingPatience: TimeInterval = 4
 
+    /// Where a drag out of the panel stands.
+    enum DragState: Equatable {
+        case none
+        /// Asked for; the system has not taken it over yet, and the panel is still up.
+        case starting
+        /// The system has it. The panel was set aside when this began.
+        case underWay
+    }
+
     let model: ScreenshotBrowserModel
-    /// Whether a mouse button is held, which is how the end of a drag is noticed.
-    var isMouseButtonDown: () -> Bool = { NSEvent.pressedMouseButtons != 0 }
+    /// Starts the system's drag. Tests put their own in its place: no test drags anything.
+    lazy var startDrag: (ScreenshotDragRequest) -> Bool = { [unowned self] in dragSource.begin($0) }
+    var now: () -> Date = { Date() }
+    /// The screenshot whose cell is at this point of the panel's window, if one is.
+    lazy var cellAt: (CGPoint) -> ScreenshotCells.Cell? = { [unowned self] point in
+        guard let content = panel?.contentView else {
+            return nil
+        }
+        return ScreenshotCells.cell(at: point, in: content)
+    }
+    /// Kinds, counts and times, never a file's name.
+    var log: (String) -> Void = { NSLog("Cutter: screenshots panel: %@", $0) }
+    private(set) var dragState = DragState.none
 
     private let thumbnails = ThumbnailStore()
     private let markup = ScreenshotMarkupController()
+    private let dragSource = ScreenshotDragSource()
+    private var tracker = DragOutTracker()
+    private var dragged: Screenshot?
+    private var dragBeganAt: Date?
     private var loadingTimer: Timer?
-    private var dragTimer: Timer?
     private var folderWatcher: FolderWatcher?
     private var watchedFolder: URL?
 
@@ -31,8 +59,11 @@ final class ScreenshotPanelController: KeyboardPanelController {
         model.environment.close = { [weak self] in
             self?.close(.command)
         }
-        model.environment.dragBegan = { [weak self] in
-            self?.dragBegan()
+        dragSource.onBegan = { [weak self] in
+            self?.dragSessionBegan()
+        }
+        dragSource.onEnded = { [weak self] operation in
+            self?.dragSessionEnded(operation: operation)
         }
         model.environment.edit = { [weak self] file in
             self?.markup.edit(file)
@@ -89,8 +120,9 @@ final class ScreenshotPanelController: KeyboardPanelController {
     override func sessionDidEnd() {
         loadingTimer?.invalidate()
         loadingTimer = nil
-        dragTimer?.invalidate()
-        dragTimer = nil
+        // A press does not outlast the panel it was made in. A drag does: it is the
+        // reason the panel is set aside, and its end is still to come.
+        tracker.released()
         folderWatcher?.stop()
         folderWatcher = nil
         watchedFolder = nil
@@ -116,23 +148,110 @@ final class ScreenshotPanelController: KeyboardPanelController {
         }
     }
 
-    /// A drag out of the panel involves no click elsewhere and leaves the panel holding
-    /// the keyboard, while the user's next move is in the app the screenshot went to. So
-    /// the panel closes once the mouse button is let go.
-    func dragBegan() {
-        guard isOpen, dragTimer == nil else {
-            return
+    // MARK: - Dragging a screenshot out
+
+    /// The panel's own look at the mouse, next to what its views make of it: a press on
+    /// a screenshot that moves a few points is a drag of it. Clicks, double clicks and
+    /// the menu on a right click stay the views' business.
+    override func handleMouse(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            // A click with ⌃ held is a right click: the menu, never a drag.
+            let onMenu = event.modifierFlags.contains(.control)
+            let cell = onMenu || model.state != .loaded ? nil : cellAt(event.locationInWindow)
+            mouseWentDown(on: cell, at: event.locationInWindow)
+        case .leftMouseDragged:
+            mouseMoved(to: event.locationInWindow, with: event)
+        default:
+            mouseCameUp()
         }
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            self?.checkWhetherDragEnded()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        dragTimer = timer
     }
 
-    func checkWhetherDragEnded() {
-        if dragTimer != nil, !isMouseButtonDown() {
-            close(.dragEnded)
+    func mouseWentDown(on cell: ScreenshotCells.Cell?, at point: CGPoint) {
+        tracker.pressed(on: isOpen ? cell : nil, at: point)
+    }
+
+    func mouseMoved(to point: CGPoint, with event: NSEvent? = nil) {
+        if let cell = tracker.moved(to: point) {
+            beginDrag(of: cell, with: event)
+        }
+    }
+
+    func mouseCameUp() {
+        tracker.released()
+    }
+
+    /// Hands the screenshot to the system to be dragged. The panel stays up until the
+    /// system says the drag is under way.
+    func beginDrag(of cell: ScreenshotCells.Cell, with event: NSEvent?) {
+        guard isOpen, dragState == .none else {
+            return
+        }
+        let screenshot = cell.screenshot
+        model.select(screenshot)
+        // The thumbnail if it is at hand, and the file's icon otherwise.
+        let image = thumbnails.cached(screenshot) ?? NSWorkspace.shared.icon(forFile: screenshot.url.path)
+        let request = ScreenshotDragRequest(
+            screenshot: screenshot,
+            image: image,
+            frame: cell.pictureFrame(for: image.size),
+            event: event,
+            view: panel?.contentView
+        )
+        dragState = .starting
+        dragged = screenshot
+        if !startDrag(request) {
+            dragState = .none
+            dragged = nil
+            log("drag not started: nothing to start it from")
+        }
+    }
+
+    /// The system has the drag. The panel goes at once, so that the screenshot can be
+    /// dropped on whatever lay under it.
+    func dragSessionBegan() {
+        guard dragState == .starting else {
+            return
+        }
+        dragState = .underWay
+        dragBeganAt = now()
+        log("drag began: 1 \(dragged?.isRecording == true ? "recording" : "screenshot")")
+        if isOpen {
+            setAside()
+        } else {
+            log("the panel had closed before the drag began")
+        }
+    }
+
+    /// The drag is over. Taken somewhere: the panel stays closed, as after Escape, and
+    /// the keyboard is with the app the user dropped on. Taken nowhere, or cancelled:
+    /// the panel is back as it was, with the dragged screenshot selected.
+    ///
+    /// Only a panel that this drag set aside is touched. One that closed for another
+    /// reason, or was opened again meanwhile, stays as it is.
+    func dragSessionEnded(operation: NSDragOperation) {
+        guard dragState != .none else {
+            return
+        }
+        let file = dragged?.url
+        let milliseconds = dragBeganAt.map { Int((now().timeIntervalSince($0) * 1000).rounded()) }
+        dragState = .none
+        dragged = nil
+        dragBeganAt = nil
+
+        let outcome = operation.isEmpty ? "not taken" : "taken (\(ScreenshotDragSource.name(of: operation)))"
+        log("drag ended\(milliseconds.map { " after \($0) ms" } ?? ""): \(outcome)")
+        guard isSetAside else {
+            log("the panel was not waiting for this drag and stays as it is")
+            return
+        }
+        if operation.isEmpty {
+            comeBack()
+            // The list is looked at again without being taken down, in case a screenshot
+            // landed meanwhile. The dragged one stays selected.
+            model.reload(selecting: file)
+        } else {
+            stayAway(.dragEnded)
         }
     }
 
