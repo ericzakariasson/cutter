@@ -56,7 +56,28 @@ private final class Copies {
         environment.now = { [unowned self] in time }
         environment.frontApp = { [unowned self] in frontApp }
         environment.log = { [unowned self] in log.append($0) }
+        environment.home = "/Users/sample"
+        // What the recorder does off the main thread happens here at once, unless a
+        // test holds it back to see what happens meanwhile.
+        environment.inBackground = { [unowned self] work in
+            if holdsWork {
+                heldWork.append(work)
+            } else {
+                work()
+            }
+        }
+        environment.onMain = { $0() }
         recorder = ClipboardRecorder(pasteboard: pasteboard, limits: limits, environment: environment)
+    }
+
+    /// Work the recorder handed off and that has not been done yet.
+    var holdsWork = false
+    var heldWork: [() -> Void] = []
+
+    func doHeldWork() {
+        let work = heldWork
+        heldWork = []
+        work.forEach { $0() }
     }
 
     deinit {
@@ -848,17 +869,25 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
         #expect(command(125, "", [.command]) == .move(.last))
         #expect(command(36) == .paste)
         #expect(command(76) == .paste)
+        #expect(command(36, "", [.shift]) == .pastePlain)
+        #expect(command(76, "", [.shift]) == .pastePlain)
         #expect(command(51) == .remove)
         #expect(command(117) == .remove)
+        #expect(command(51, "", [.command]) == .remove)
         #expect(command(51, "", [.command, .shift]) == .clear)
-        #expect(command(53) == .close)
+        #expect(command(53) == .escape)
+        #expect(command(49, " ") == .togglePreview)
+        #expect(command(16, "y", [.command]) == .togglePreview)
+        #expect(command(35, "p", [.command]) == .togglePin)
         #expect(command(8, "c", [.command]) == .copy)
         #expect(command(13, "w", [.command]) == .close)
-        // Not the panel's: letters, and the same keys with other modifiers.
-        #expect(command(8, "c") == nil)
+        // Not the panel's: keys with modifiers it has no use for.
         #expect(command(9, "v", [.command]) == nil)
         #expect(command(36, "", [.option]) == nil)
-        #expect(command(51, "", [.command]) == nil)
+        #expect(command(51, "", [.option]) == nil)
+        #expect(command(121) == nil)
+        #expect(command(0, "a", [.control]) == nil)
+        #expect(command(0, "a", [.command, .option]) == nil)
     }
 
     @Test func theLabelsCount() {
@@ -951,9 +980,13 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
         }
         let first = entry(.text, utf8, Data("one".utf8), secondsAgo: 1, from: "com.apple.Safari")
         let second = entry(.text, utf8, Data("two".utf8), secondsAgo: 2, from: "com.apple.Safari")
+        // The apps are found when the history is shown, not when a row is drawn.
+        details.show([first, second])
+        #expect(lookups == 1)
         _ = details.text(for: first, now: now)
         _ = details.text(for: second, now: now)
-        _ = details.text(for: first, now: now)
+        _ = details.row(for: first)
+        details.show([second, first])
         #expect(lookups == 1)
     }
 
@@ -1079,8 +1112,69 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
     @Test func keysThePanelHasNoUseForAreLeftAlone() {
         let session = Session()
         session.controller.toggle()
-        #expect(!session.controller.handleKey(keyDown(0, "a")))
+        #expect(!session.controller.handleKey(keyDown(9, "v", [.command])))
+        #expect(!session.controller.handleKey(keyDown(48, "\t")))
+        #expect(!session.controller.handleKey(keyDown(122, "\u{F704}")))
         #expect(session.controller.isOpen)
+        #expect(session.controller.model.query.isEmpty)
+    }
+
+    /// A letter typed in the open panel is the panel's: it narrows the list.
+    @Test func typingInThePanelFiltersIt() {
+        let session = Session()
+        session.controller.toggle()
+        #expect(session.controller.handleKey(keyDown(31, "o")))
+        #expect(session.controller.model.query == "o")
+        #expect(session.controller.model.visible.map(\.text) == ["two", "one"])
+        #expect(session.controller.handleKey(keyDown(45, "n")))
+        #expect(session.controller.model.visible.map(\.text) == ["one"])
+        // Closing lets go of what was typed.
+        session.controller.toggle()
+        #expect(session.controller.model.query.isEmpty)
+        session.controller.toggle()
+        #expect(session.controller.model.visible.count == 2)
+    }
+
+    /// With no list to narrow, letters are not the panel's.
+    @Test func typingIsLeftAloneWhereThereIsNoList() {
+        let session = Session()
+        session.copies.recorder.clear()
+        session.controller.toggle()
+        #expect(session.controller.model.content == .empty)
+        #expect(!session.controller.handleKey(keyDown(0, "a")))
+        #expect(session.controller.model.query.isEmpty)
+    }
+
+    /// An entry that leaves the history takes its small picture with it at once.
+    @Test func aRemovedOrClearedPictureIsNotKeptAsAThumbnail() throws {
+        let session = Session()
+        let recorder = session.copies.recorder!
+        for width in [40, 50, 60] {
+            session.copies.pasteboard.clearContents()
+            session.copies.pasteboard.setData(try picture(width: width, height: 30, as: .png), forType: .png)
+            session.copies.look()
+        }
+        let pictures = recorder.history.entries.filter { $0.kind == .image }
+        #expect(pictures.count == 3)
+        pictures.forEach { _ = session.controller.thumbnails.load($0) }
+        #expect(session.controller.thumbnails.count == 3)
+
+        recorder.remove(pictures[0].id)
+        #expect(session.controller.thumbnails.count == 2)
+        #expect(session.controller.thumbnails.cached(pictures[0]) == nil)
+
+        recorder.togglePin(pictures[1].id)
+        recorder.clear()
+        // The pinned picture is still in the history and keeps its thumbnail.
+        #expect(session.controller.thumbnails.count == 1)
+        #expect(session.controller.thumbnails.cached(pictures[1]) != nil)
+        #expect(session.controller.model.details.counts.entries == 1)
+
+        recorder.remove(pictures[1].id)
+        #expect(session.controller.thumbnails.count == 0)
+        #expect(session.controller.model.details.counts.entries == 0)
+        #expect(session.controller.model.details.counts.apps == 0)
+        #expect(recorder.facts.isEmpty)
     }
 
     /// Nothing of Cutter's fades, scales or slides: its windows are there at once and

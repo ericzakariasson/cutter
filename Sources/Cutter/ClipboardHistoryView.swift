@@ -4,31 +4,75 @@ import ImageIO
 import SwiftUI
 
 /// Small versions of the pictures in the history, made off the main thread and kept
-/// while their entries are.
+/// for exactly as long as their entries are: when an entry leaves the history, its
+/// small picture goes with it.
 final class ClipboardThumbnails {
-    private let cache = NSCache<NSString, NSImage>()
+    private let lock = NSLock()
+    private var pictures: [ClipboardEntry.ID: NSImage] = [:]
+    /// Entries let go of while a picture was being made somewhere. A picture that
+    /// arrives for one of them is not kept.
+    private var forgotten: Set<ClipboardEntry.ID> = []
+    private var beingMade = 0
 
     /// Longest side in pixels: twice the row's picture, for Retina screens.
     static let pixelSize = 2 * Int(ClipboardHistoryView.pictureSize)
 
+    /// How many small pictures are kept.
+    var count: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return pictures.count
+    }
+
     func cached(_ entry: ClipboardEntry) -> NSImage? {
-        cache.object(forKey: entry.id.uuidString as NSString)
+        lock.lock()
+        defer { lock.unlock() }
+        return pictures[entry.id]
     }
 
     /// Scales the entry's picture down. Safe to call from any thread.
     func load(_ entry: ClipboardEntry) -> NSImage? {
-        if let image = cached(entry) {
+        lock.lock()
+        if let image = pictures[entry.id] {
+            lock.unlock()
             return image
         }
-        guard let data = entry.image?.data, let image = Self.thumbnail(of: data) else {
+        beingMade += 1
+        lock.unlock()
+
+        let image = entry.image.flatMap { Self.thumbnail(of: $0.data) }
+
+        lock.lock()
+        defer { lock.unlock() }
+        let wasForgotten = forgotten.contains(entry.id)
+        beingMade -= 1
+        if beingMade == 0 {
+            forgotten.removeAll()
+        }
+        guard let image, !wasForgotten else {
             return nil
         }
-        cache.setObject(image, forKey: entry.id.uuidString as NSString)
+        pictures[entry.id] = image
         return image
     }
 
+    /// These entries have left the history.
+    func forget(_ ids: [ClipboardEntry.ID]) {
+        lock.lock()
+        defer { lock.unlock() }
+        ids.forEach { pictures[$0] = nil }
+        if beingMade > 0 {
+            forgotten.formUnion(ids)
+        }
+    }
+
     func forgetEverything() {
-        cache.removeAllObjects()
+        lock.lock()
+        defer { lock.unlock() }
+        if beingMade > 0 {
+            forgotten.formUnion(pictures.keys)
+        }
+        pictures.removeAll()
     }
 
     static func thumbnail(of data: Data) -> NSImage? {
@@ -59,8 +103,9 @@ final class ClipboardThumbnails {
 }
 
 /// What a row says about its entry besides the picture: what the entry is, in a
-/// person's terms, and which app it came from. Each entry is read once and each app
-/// found once; how much of a link's address is shown depends on the other links listed.
+/// person's terms, and which app it came from. All of it is worked out when the
+/// history changes, outside of drawing, and kept for the entries in the history and no
+/// others; how much of a link's address is shown depends on the other links listed.
 ///
 /// Everything comes from the entry itself and from this Mac: the app's name and icon
 /// are read from the installed app. Nothing is looked up on the network, so a copied
@@ -71,41 +116,123 @@ final class ClipboardRowDetails {
         var icon: NSImage?
     }
 
-    /// The user's home folder, shown as `~` in the folder of a copied file.
+    /// One row, ready to draw.
+    struct Row {
+        var summary: ClipboardSummary
+        var title: String
+        /// The kind, or for a picture its size.
+        var kind: String
+        var app: App?
+        /// The icon of the first file of a copy of files.
+        var fileIcon: NSImage?
+        /// What typing is matched against, folded: what the entry holds and the name
+        /// of the app it came from.
+        var searchText: String
+    }
+
+    /// The user's home folder, shown as `~` in the folder of a copied file. Used for an
+    /// entry whose facts were not handed in.
     var home: String? = NSHomeDirectory()
     /// The name and icon of the app with this bundle identifier, if it is installed.
     var lookUp: (String) -> App? = ClipboardRowDetails.installedApp
+    var iconOfFile: (URL) -> NSImage? = { NSWorkspace.shared.icon(forFile: $0.path) }
 
-    private var shown: [ClipboardEntry.ID] = []
-    private var readings: [ClipboardEntry.ID: [ClipboardSummary]] = [:]
-    private var summaries: [ClipboardEntry.ID: ClipboardSummary] = [:]
+    private var shown: [Shown] = []
+    private var kept: [ClipboardEntry.ID: Kept] = [:]
+    private var rows: [ClipboardEntry.ID: Row] = [:]
     private var apps: [String: App?] = [:]
 
-    /// The entries of the list the rows are in. Links among them that would read the
-    /// same say more of their addresses, until they differ.
+    /// What of an entry a row depends on. Its date and whether it is pinned are not
+    /// among it: the row reads those from the entry.
+    private struct Shown: Equatable {
+        var id: ClipboardEntry.ID
+        var source: String?
+    }
+
+    /// What is kept of an entry on its own, whatever else is in the history.
+    private struct Kept {
+        var facts: ClipboardFacts
+        var fileIcon: NSImage?
+    }
+
+    /// How many entries something is kept for, and how many apps.
+    var counts: (entries: Int, apps: Int) {
+        (kept.count, apps.count)
+    }
+
+    /// The entries of the history. Links among them that would read the same say more
+    /// of their addresses, until they differ.
     ///
-    /// Each entry is read once, however often the list changes; what is kept is for
-    /// the entries shown and no others.
-    func show(_ entries: [ClipboardEntry]) {
-        let ids = entries.map(\.id)
-        guard ids != shown else {
+    /// `facts` is what the recorder worked out of each entry when it took it in; an
+    /// entry without is read here, once. What is kept afterwards is for these entries
+    /// and the apps they came from, and for nothing that is no longer among them.
+    func show(_ entries: [ClipboardEntry], facts: [ClipboardEntry.ID: ClipboardFacts] = [:]) {
+        let now = entries.map { Shown(id: $0.id, source: $0.source) }
+        guard now != shown else {
             return
         }
-        shown = ids
-        var kept: [ClipboardEntry.ID: [ClipboardSummary]] = [:]
+        shown = now
+
+        var next: [ClipboardEntry.ID: Kept] = [:]
         for entry in entries {
-            kept[entry.id] = readings[entry.id] ?? ClipboardSummary.readings(of: entry, home: home)
+            next[entry.id] = kept[entry.id] ?? keep(entry, facts: facts[entry.id] ?? ClipboardFacts.make(entry, home: home))
         }
-        readings = kept
-        let told = ClipboardSummary.tellingApart(entries.map { kept[$0.id] ?? [] })
-        summaries = Dictionary(zip(ids, told), uniquingKeysWith: { first, _ in first })
+        kept = next
+        let sources = Set(entries.compactMap(\.source))
+        apps = apps.filter { sources.contains($0.key) }
+
+        let told = ClipboardSummary.tellingApart(entries.map { next[$0.id]?.facts.digest.readings ?? [] })
+        rows = [:]
+        for (entry, summary) in zip(entries, told) {
+            if let kept = next[entry.id] {
+                rows[entry.id] = row(summary: summary, kept: kept, app: app(for: entry))
+            }
+        }
     }
 
-    /// An entry that is not in the list shown is described on its own.
+    private func keep(_ entry: ClipboardEntry, facts: ClipboardFacts) -> Kept {
+        Kept(facts: facts, fileIcon: entry.kind == .files ? entry.fileURLs.first.flatMap(iconOfFile) : nil)
+    }
+
+    private func row(summary: ClipboardSummary, kept: Kept, app: App?) -> Row {
+        var kind = summary.kind
+        if summary.flavor == .picture, let size = kept.facts.pixelSize {
+            kind = "\(size.width) × \(size.height) pixels"
+        }
+        // The entry's own text, then the app's name on a line of its own.
+        let searchText = kept.facts.digest.searchText + (app.map { "\n" + ClipboardSearch.fold($0.name) } ?? "")
+        return Row(summary: summary, title: summary.title, kind: kind, app: app, fileIcon: kept.fileIcon, searchText: searchText)
+    }
+
+    /// Lets go of everything.
+    func forgetEverything() {
+        shown = []
+        kept = [:]
+        rows = [:]
+        apps = [:]
+    }
+
+    /// The row of an entry. For one that is not in the history as last shown, the row
+    /// is made on the spot and nothing of it is kept.
+    func row(for entry: ClipboardEntry) -> Row {
+        if let row = rows[entry.id] {
+            return row
+        }
+        let kept = keep(entry, facts: ClipboardFacts.make(entry, home: home))
+        let app = entry.source.flatMap { apps[$0] ?? lookUp($0) }
+        return row(summary: kept.facts.digest.readings[0], kept: kept, app: app)
+    }
+
     func summary(for entry: ClipboardEntry) -> ClipboardSummary {
-        summaries[entry.id] ?? ClipboardSummary(entry, home: home)
+        row(for: entry).summary
     }
 
+    /// Whether the entry holds every one of these words, which are folded already.
+    func matches(_ entry: ClipboardEntry, words: [String]) -> Bool {
+        ClipboardSearch.matches(row(for: entry).searchText, words: words)
+    }
+
+    /// The app an entry came from. Each app is looked up once.
     func app(for entry: ClipboardEntry) -> App? {
         guard let source = entry.source else {
             return nil
@@ -131,13 +258,9 @@ final class ClipboardRowDetails {
 
     /// The row's two lines: what it is, then its kind, where it came from and its age.
     func text(for entry: ClipboardEntry, now: Date) -> (title: String, detail: String) {
-        let summary = summary(for: entry)
-        var kind = summary.kind
-        if summary.flavor == .picture, let data = entry.image?.data, let size = ClipboardThumbnails.pixelSize(of: data) {
-            kind = "\(size.width) × \(size.height) pixels"
-        }
-        let parts = [kind, app(for: entry)?.name, Self.age(of: entry.date, now: now)].compactMap { $0 }
-        return (summary.title, parts.joined(separator: " · "))
+        let row = row(for: entry)
+        let parts = [row.kind, row.app?.name, Self.age(of: entry.date, now: now)].compactMap { $0 }
+        return (row.title, parts.joined(separator: " · "))
     }
 
     static func age(of date: Date, now: Date) -> String {
@@ -154,12 +277,13 @@ final class ClipboardRowDetails {
     }
 }
 
-/// The contents of the clipboard-history panel: what was copied, newest first, one row
-/// each. The panel's surface, glass or blur, is the same as the screenshots panel's.
+/// The contents of the clipboard-history panel: what was copied, one row each, pinned
+/// entries first and then the newest first. The panel's surface, glass or blur, is the
+/// same as the screenshots panel's.
 struct ClipboardHistoryView: View {
     @ObservedObject var model: ClipboardPanelModel
     let thumbnails: ClipboardThumbnails
-    var details = ClipboardRowDetails()
+    var scroller = ClipboardPreviewScroller()
     /// A plain background for drawing the view off-screen, where the panel's surface is
     /// not available.
     var opaqueBackground = false
@@ -173,6 +297,9 @@ struct ClipboardHistoryView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if model.content == .list {
+                filter
+            }
             Divider()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -204,13 +331,55 @@ struct ClipboardHistoryView: View {
         }
         .padding(.horizontal, Self.padding)
         .padding(.top, 16)
-        .padding(.bottom, 12)
+        .padding(.bottom, model.content == .list ? 8 : 12)
+    }
+
+    /// What was typed, where a search field would be. There is no field to click into:
+    /// typing anywhere in the panel lands here.
+    private var filter: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            if model.query.isEmpty {
+                Text("Type to filter")
+                    .foregroundStyle(.tertiary)
+            } else {
+                // The space typed last shows as room before the mark where typing goes on.
+                (Text(model.query) + Text("▏").foregroundColor(.accentColor))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
+            Spacer(minLength: 8)
+            Text(Self.hint(isFiltering: model.isFiltering, isPreviewing: model.preview != nil))
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .font(.body)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.quaternary.opacity(0.6)))
+        .padding(.horizontal, Self.padding - 9)
+        .padding(.bottom, 10)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(model.query.isEmpty ? "Filter: type to filter" : "Filter: \(model.query)")
     }
 
     @ViewBuilder private var content: some View {
         switch model.content {
         case .list:
-            list
+            if let preview = model.preview {
+                ClipboardPreviewView(
+                    preview: preview, thumbnail: model.selectedEntry.flatMap(thumbnails.cached), scroller: scroller
+                )
+            } else if model.visible.isEmpty {
+                UnavailableMessage(
+                    symbol: "magnifyingglass",
+                    title: "No Matches",
+                    detail: "Nothing in the history holds all of what you typed. Backspace takes a character off; Esc clears it."
+                )
+            } else {
+                list
+            }
         case .empty:
             UnavailableMessage(
                 symbol: "list.clipboard",
@@ -248,16 +417,16 @@ struct ClipboardHistoryView: View {
     }
 
     private var list: some View {
-        details.show(model.entries)
-        return ScrollViewReader { proxy in
+        ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(spacing: 2) {
-                    ForEach(model.entries) { entry in
+                    ForEach(model.visible) { entry in
                         ClipboardRow(
                             entry: entry,
+                            row: model.details.row(for: entry),
                             isSelected: model.selectedID == entry.id,
+                            number: model.number(of: entry),
                             thumbnails: thumbnails,
-                            details: details,
                             now: now
                         )
                         .id(entry.id)
@@ -268,25 +437,36 @@ struct ClipboardHistoryView: View {
                         }
                         .contextMenu {
                             Button(model.canPaste ? "Paste" : "Copy") { model.paste(entry) }
+                            if entry.plainText != nil {
+                                Button(model.canPaste ? "Paste as Plain Text" : "Copy as Plain Text") { model.pastePlain(entry) }
+                            }
                             if model.canPaste {
                                 Button("Copy") { model.copy(entry) }
                             }
-                            Button("Remove") {
-                                model.selectedID = entry.id
-                                model.perform(.remove)
-                            }
+                            Divider()
+                            Button("Preview") { model.show(entry) }
+                            Button(entry.isPinned ? "Unpin" : "Pin") { model.togglePin(entry) }
+                            Divider()
+                            Button("Remove") { model.remove(entry) }
                         }
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
             }
-            .onChange(of: model.selectedID) { selected in
-                if let selected {
+            // The selected row is kept in view: when another is selected, and when it
+            // moves, as a pinned entry does.
+            .onChange(of: Place(id: model.selectedID, index: model.selectedIndex)) { place in
+                if let selected = place.id {
                     proxy.scrollTo(selected)
                 }
             }
         }
+    }
+
+    private struct Place: Equatable {
+        var id: ClipboardEntry.ID?
+        var index: Int?
     }
 
     /// What to do with the selected entry, as ordinary buttons with their keys beside
@@ -295,23 +475,29 @@ struct ClipboardHistoryView: View {
         HStack(spacing: 8) {
             if model.canPaste {
                 actionButton("Paste", keys: "↩", help: "Paste into the app you are in") { model.perform(.paste) }
-                actionButton("Copy", keys: "⌘C", help: "Put it on the clipboard without pasting") { model.perform(.copy) }
             } else {
                 // Pasting into another app takes Accessibility access.
                 actionButton("Copy", keys: "↩", help: "Put it on the clipboard. Pasting for you takes Accessibility access.") { model.perform(.paste) }
             }
-            actionButton("Remove", keys: "⌫", help: "Take it out of the history") { model.perform(.remove) }
+            actionButton("Plain", keys: "⇧↩", help: "The text alone, without its formatting. Copied files go as their paths. A picture has no text and goes as it is.") {
+                model.perform(.pastePlain)
+            }
+            actionButton(model.selectedEntry?.isPinned == true ? "Unpin" : "Pin", keys: "⌘P", help: "Keep it at the top, also when the history is cleared") {
+                model.perform(.togglePin)
+            }
+            actionButton("Remove", keys: model.isFiltering ? "⌘⌫" : "⌫", help: "Take it out of the history") { model.perform(.remove) }
             Spacer()
             if model.content == .list {
-                Text(Self.countLabel(model.entries.count))
+                Text(Self.countLabel(shown: model.visible.count, of: model.entries.count))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             Button {
                 model.perform(.clear)
             } label: {
                 HStack(spacing: 6) {
-                    Text("Clear History")
+                    Text("Clear")
                     Text("⇧⌘⌫")
                         .foregroundStyle(.secondary)
                 }
@@ -319,12 +505,20 @@ struct ClipboardHistoryView: View {
             .buttonStyle(.bordered)
             .controlSize(.large)
             .focusable(false)
-            .disabled(model.entries.isEmpty)
-            .help("Forget everything in the history")
+            .disabled(!model.entries.contains { !$0.isPinned })
+            .help("Forget everything in the history that is not pinned")
         }
         .padding(.horizontal, Self.padding)
         .padding(.top, 12)
         .padding(.bottom, 16)
+    }
+
+    /// The keys worth knowing in the panel as it is now.
+    static func hint(isFiltering: Bool, isPreviewing: Bool) -> String {
+        if isPreviewing {
+            return "Space or Esc closes the preview · ↑ ↓ shows the next"
+        }
+        return isFiltering ? "Esc clears · ⌘Y previews" : "Space previews · ⌘1–9 pastes · ⌘P pins"
     }
 
     static func notRecordingLabel(notKept: Int) -> String {
@@ -337,6 +531,11 @@ struct ClipboardHistoryView: View {
 
     static func countLabel(_ count: Int) -> String {
         count == 1 ? "1 item" : "\(count) items"
+    }
+
+    /// While a filter narrows the list: how many of how many.
+    static func countLabel(shown: Int, of all: Int) -> String {
+        shown == all ? countLabel(all) : "\(shown) of \(all)"
     }
 
     private func actionButton(_ title: String, keys: String, help: String, action: @escaping () -> Void) -> some View {
@@ -358,25 +557,31 @@ struct ClipboardHistoryView: View {
 
 /// One entry: a picture that says what kind of thing it is, with the icon of the app it
 /// came from at its corner; a title in a person's terms; and below that its kind, the
-/// app's name and how long ago it was copied.
+/// app's name and how long ago it was copied. At the end of the row, a pin if it is
+/// pinned and the number it is pasted by.
+///
+/// Everything it shows was worked out before: drawing a row reads nothing of its entry
+/// but its date and whether it is pinned.
 private struct ClipboardRow: View {
     let entry: ClipboardEntry
+    let row: ClipboardRowDetails.Row
     let isSelected: Bool
+    let number: Int?
     let thumbnails: ClipboardThumbnails
-    let details: ClipboardRowDetails
     let now: Date
 
     @State private var image: NSImage?
     @State private var isHovered = false
 
     var body: some View {
-        let summary = details.summary(for: entry)
-        let text = details.text(for: entry, now: now)
+        let summary = row.summary
+        let detail = [row.kind, row.app?.name, ClipboardRowDetails.age(of: entry.date, now: now)].compactMap { $0 }.joined(separator: " · ")
+        let quiet = isSelected ? Color(nsColor: .alternateSelectedControlTextColor).opacity(0.8) : Color.secondary
         return HStack(spacing: 12) {
             picture(for: summary.flavor)
                 .frame(width: ClipboardHistoryView.pictureSize, height: ClipboardHistoryView.pictureSize)
                 .overlay(alignment: .bottomTrailing) {
-                    if let icon = details.app(for: entry)?.icon {
+                    if let icon = row.app?.icon {
                         // Which app it was copied in.
                         Image(nsImage: icon)
                             .resizable()
@@ -385,21 +590,33 @@ private struct ClipboardRow: View {
                     }
                 }
             VStack(alignment: .leading, spacing: 2) {
-                Text(text.title)
+                Text(row.title)
                     .font(.body)
                     // An address is cut in the middle, so that both the site and the end
                     // of it stay; other text runs on to a second line.
                     .lineLimit(summary.flavor == .link ? 1 : 2)
                     .truncationMode(summary.flavor == .link ? .middle : .tail)
                     .foregroundStyle(isSelected ? Color(nsColor: .alternateSelectedControlTextColor) : Color.primary)
-                Text(text.detail)
+                Text(detail)
                     .font(.caption)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .foregroundStyle(isSelected ? Color(nsColor: .alternateSelectedControlTextColor).opacity(0.8) : Color.secondary)
+                    .foregroundStyle(quiet)
             }
             .padding(.leading, 4)
             Spacer(minLength: 0)
+            if entry.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.caption)
+                    .foregroundStyle(quiet)
+                    .help("Pinned: stays at the top and is kept when the history is cleared")
+            }
+            if let number {
+                Text("⌘\(number)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(quiet)
+                    .frame(minWidth: 22, alignment: .trailing)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -413,7 +630,7 @@ private struct ClipboardRow: View {
         .onHover { isHovered = $0 }
         .onAppear(perform: loadThumbnail)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(text.title), \(text.detail)")
+        .accessibilityLabel("\(row.title), \(detail)\(entry.isPinned ? ", pinned" : "")")
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
@@ -434,8 +651,8 @@ private struct ClipboardRow: View {
                 tile("photo", tint: .purple)
             }
         case .files:
-            if let file = entry.fileURLs.first {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: file.path))
+            if let icon = row.fileIcon {
+                Image(nsImage: icon)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
             } else {

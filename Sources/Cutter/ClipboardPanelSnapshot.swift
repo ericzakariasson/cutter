@@ -16,11 +16,11 @@ import SwiftUI
 /// The drawing has a plain background; the panel's real surface cannot be drawn
 /// off-screen. Debug builds only:
 ///
-///     .build/debug/Cutter --snapshot-clipboard <file.png> [list | empty | ask | setting | denied]
+///     .build/debug/Cutter --snapshot-clipboard <file.png> [list | pinned | filter | nothing | text | picture | files | empty | ask | setting | denied]
 enum ClipboardPanelSnapshot {
     static func run(to path: String?, state: String?) -> Int32 {
         guard let path else {
-            print("usage: Cutter --snapshot-clipboard <file.png> [list | empty | ask | setting | denied]")
+            print("usage: Cutter --snapshot-clipboard <file.png> [list | pinned | filter | nothing | text | picture | files | empty | ask | setting | denied]")
             return 2
         }
         _ = NSApplication.shared
@@ -37,10 +37,15 @@ enum ClipboardPanelSnapshot {
         environment.now = { clock }
         environment.frontApp = { front }
         environment.log = { _ in }
+        environment.home = nil
+        // One thing after the other, so that the drawing does not depend on timing.
+        environment.inBackground = { $0() }
+        environment.onMain = { $0() }
         let recorder = ClipboardRecorder(pasteboard: pasteboard, environment: environment)
 
         do {
-            if (state ?? "list") == "list" {
+            let state = state ?? "list"
+            if !["empty", "ask", "setting", "denied"].contains(state) {
                 copySamples(to: pasteboard, end: end, recorder: recorder) { secondsAgo, app in
                     clock = end.addingTimeInterval(-secondsAgo)
                     front = app
@@ -55,15 +60,43 @@ enum ClipboardPanelSnapshot {
 
             let model = ClipboardPanelModel(recorder: recorder)
             model.environment.canPaste = { true }
+            model.environment.inBackground = { $0() }
+            model.environment.onMain = { $0() }
             model.prepare()
             let thumbnails = ClipboardThumbnails()
             for entry in model.entries {
                 _ = thumbnails.load(entry)
             }
-            let details = ClipboardRowDetails()
-            details.home = nil
+            // The panel as it is after a few keys, pressed here on the model.
+            func select(_ kind: ClipboardEntry.Kind, holding word: String = "") {
+                model.selectedID = model.entries.first { $0.kind == kind && (word.isEmpty || ($0.text ?? "").contains(word)) }?.id
+            }
+            switch state {
+            case "pinned", "filter", "text", "picture", "files":
+                // Two entries pinned: a colour and a link.
+                select(.text, holding: "#FF9F0A")
+                model.perform(.togglePin)
+                select(.text, holding: "example.org")
+                model.perform(.togglePin)
+                model.prepare()
+            default: break
+            }
+            switch state {
+            case "filter": model.perform(.type("exam"))
+            case "nothing": model.perform(.type("zebra crossing"))
+            case "text":
+                select(.text, holding: "func greet")
+                model.perform(.togglePreview)
+            case "picture":
+                select(.image)
+                model.perform(.togglePreview)
+            case "files":
+                model.selectedID = model.entries.first { $0.fileURLs.count > 1 }?.id
+                model.perform(.togglePreview)
+            default: break
+            }
             let view = NSHostingView(rootView: ClipboardHistoryView(
-                model: model, thumbnails: thumbnails, details: details, opaqueBackground: true, now: end
+                model: model, thumbnails: thumbnails, opaqueBackground: true, now: end
             ))
             let window = NSWindow(
                 contentRect: NSRect(origin: .zero, size: ClipboardHistoryView.size),

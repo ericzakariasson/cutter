@@ -3,6 +3,10 @@ import Combine
 import CutterCore
 
 /// What the clipboard-history panel shows and what its keys do.
+///
+/// The panel has no text field. What is typed while it is open narrows the list to the
+/// entries that hold it, and the keys that would edit a text field, Backspace and
+/// Space, act on what was typed for as long as there is any.
 final class ClipboardPanelModel: ObservableObject {
     enum Move: Equatable {
         case up, down, first, last
@@ -12,12 +16,29 @@ final class ClipboardPanelModel: ObservableObject {
         case move(Move)
         /// Put the entry on the clipboard and paste it into the app in front.
         case paste
+        /// The same with the entry's text alone, without its formatting.
+        case pastePlain
+        /// Paste the row with this number, counted from one, as the list stands.
+        case pasteRow(Int)
         /// Put the entry on the clipboard and leave the pasting to the user.
         case copy
         /// Take the entry out of the history.
         case remove
-        /// Empty the history.
+        /// Forget everything that is not pinned.
         case clear
+        /// Pin the entry, or let go of it.
+        case togglePin
+        /// Show the selected entry in full, or stop showing it.
+        case togglePreview
+        /// Move the preview by so many pages, down when positive.
+        case scrollPreview(Int)
+        /// Add to what is typed.
+        case type(String)
+        /// Take the last character off what is typed, or the last word.
+        case deleteBackward
+        case deleteWordBackward
+        /// Escape: out of the preview, then out of the filter, then out of the panel.
+        case escape
         case close
     }
 
@@ -47,20 +68,46 @@ final class ClipboardPanelModel: ObservableObject {
         var canPaste: () -> Bool = { AXIsProcessTrusted() }
         /// On the next turn of the run loop, when the panel is gone.
         var afterClosing: (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }
+        /// Scrolls what the preview shows by so many pages.
+        var scrollPreview: (Int) -> Void = { _ in }
+        /// A picture is made ready for the preview off the main thread.
+        var inBackground: (@escaping () -> Void) -> Void = { DispatchQueue.global(qos: .userInitiated).async(execute: $0) }
+        var onMain: (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }
     }
 
-    let recorder: ClipboardRecorder
-    @Published var selectedID: ClipboardEntry.ID?
-    var environment: Environment
-    private var recorderChanges: AnyCancellable?
+    /// How much can be typed. More than anyone searches for.
+    static let queryLimit = 200
+    /// How many rows have a number to paste them by.
+    static let numberedRows = 9
 
-    init(recorder: ClipboardRecorder, environment: Environment = Environment()) {
+    let recorder: ClipboardRecorder
+    /// What the rows say about their entries, kept in step with the history here.
+    let details: ClipboardRowDetails
+    @Published var selectedID: ClipboardEntry.ID?
+    /// What was typed since the panel opened.
+    @Published private(set) var query = ""
+    /// The selected entry in full, while it is being shown.
+    @Published private(set) var preview: ClipboardPreview?
+    /// The entries listed: all of them, or those that hold what was typed.
+    private(set) var visible: [ClipboardEntry] = []
+    var environment: Environment
+    private var recorderChanges: Set<AnyCancellable> = []
+    /// Until the user does something in the panel, the selection stays on the newest
+    /// copy, also one that arrives a moment after the panel opened.
+    private var followsNewest = false
+
+    init(recorder: ClipboardRecorder, details: ClipboardRowDetails = ClipboardRowDetails(), environment: Environment = Environment()) {
         self.recorder = recorder
+        self.details = details
         self.environment = environment
         // What the recorder publishes, this publishes too, so that one model drives the view.
-        recorderChanges = recorder.objectWillChange.sink { [weak self] _ in
+        recorder.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
-        }
+        }.store(in: &recorderChanges)
+        // The history as it is about to be, now and at every change.
+        recorder.$history.sink { [weak self] history in
+            self?.historyChanged(to: history.entries)
+        }.store(in: &recorderChanges)
     }
 
     var entries: [ClipboardEntry] {
@@ -68,7 +115,16 @@ final class ClipboardPanelModel: ObservableObject {
     }
 
     var selectedEntry: ClipboardEntry? {
-        entries.first { $0.id == selectedID }
+        visible.first { $0.id == selectedID }
+    }
+
+    /// Where the selected entry is in the list.
+    var selectedIndex: Int? {
+        visible.firstIndex { $0.id == selectedID }
+    }
+
+    var isFiltering: Bool {
+        !query.isEmpty
     }
 
     var canPaste: Bool {
@@ -87,15 +143,71 @@ final class ClipboardPanelModel: ObservableObject {
         }
     }
 
-    /// The panel is about to open: the newest entry is the selected one. A copy made a
-    /// moment ago, since the recorder last looked, is taken in first.
+    /// The number a row is pasted by with ⌘, or nil for a row beyond the ninth.
+    func number(of entry: ClipboardEntry) -> Int? {
+        guard let index = visible.prefix(Self.numberedRows).firstIndex(where: { $0.id == entry.id }) else {
+            return nil
+        }
+        return index + 1
+    }
+
+    // MARK: - Opening and closing
+
+    /// The panel is about to open: nothing is typed, nothing is previewed, and the
+    /// newest copy is the selected one. A copy made a moment ago, since the recorder
+    /// last looked, is taken in first.
     func prepare() {
         recorder.refreshAccess()
         recorder.check()
-        selectedID = entries.first?.id
+        query = ""
+        preview = nil
+        list(entries)
+        selectedID = restingSelection
+        followsNewest = true
     }
 
+    /// The panel has closed, or is about to be watched afresh right after `prepare()`.
+    /// What was typed and what was previewed are let go of.
+    func panelClosed() {
+        if !query.isEmpty {
+            query = ""
+            list(entries)
+        }
+        preview = nil
+    }
+
+    /// With nothing typed, the newest copy: the first entry that is not pinned. Pinned
+    /// entries are above it and a key away. With something typed, the first match.
+    private var restingSelection: ClipboardEntry.ID? {
+        if query.isEmpty, let newest = visible.first(where: { !$0.isPinned }) {
+            return newest.id
+        }
+        return visible.first?.id
+    }
+
+    // MARK: - Keeping in step with the history
+
+    private func historyChanged(to entries: [ClipboardEntry]) {
+        list(entries)
+        if followsNewest, query.isEmpty {
+            selectedID = restingSelection
+        } else if selectedID == nil || !visible.contains(where: { $0.id == selectedID }) {
+            selectedID = restingSelection
+        }
+        refreshPreview()
+    }
+
+    /// Works out the rows and which of them are listed.
+    private func list(_ entries: [ClipboardEntry]) {
+        details.show(entries, facts: recorder.facts)
+        let words = ClipboardSearch.words(of: query)
+        visible = words.isEmpty ? entries : entries.filter { details.matches($0, words: words) }
+    }
+
+    // MARK: - Commands
+
     func perform(_ command: Command) {
+        followsNewest = false
         switch command {
         case .move(let move):
             self.move(move)
@@ -112,6 +224,20 @@ final class ClipboardPanelModel: ObservableObject {
             case .empty:
                 break
             }
+        case .pastePlain:
+            if content == .list {
+                if let entry = selectedEntry {
+                    pastePlain(entry)
+                }
+            } else {
+                perform(.paste)
+            }
+        case .pasteRow(let number):
+            if content == .list, visible.prefix(Self.numberedRows).indices.contains(number - 1) {
+                let entry = visible[number - 1]
+                selectedID = entry.id
+                paste(entry)
+            }
         case .copy:
             if let entry = selectedEntry {
                 copy(entry)
@@ -120,23 +246,98 @@ final class ClipboardPanelModel: ObservableObject {
             removeSelected()
         case .clear:
             recorder.clear()
-            selectedID = nil
+        case .togglePin:
+            if let entry = selectedEntry {
+                togglePin(entry)
+            }
+        case .togglePreview:
+            if preview != nil {
+                preview = nil
+            } else if let entry = selectedEntry {
+                show(entry)
+            }
+        case .scrollPreview(let pages):
+            if preview != nil {
+                environment.scrollPreview(pages)
+            }
+        case .type(let characters):
+            guard content == .list else {
+                return
+            }
+            // A filter does not begin with a space.
+            let typed = query.isEmpty ? String(characters.drop(while: { $0 == " " })) : characters
+            setQuery(String((query + typed).prefix(Self.queryLimit)))
+        case .deleteBackward:
+            setQuery(String(query.dropLast()))
+        case .deleteWordBackward:
+            var shorter = Substring(query)
+            while shorter.last == " " {
+                shorter.removeLast()
+            }
+            while let last = shorter.last, last != " " {
+                shorter.removeLast()
+            }
+            setQuery(String(shorter))
+        case .escape:
+            if preview != nil {
+                preview = nil
+            } else if !query.isEmpty {
+                setQuery("")
+            } else {
+                environment.close()
+            }
         case .close:
             environment.close()
+        }
+    }
+
+    /// Typing ends the preview and selects the first match. Emptying what was typed
+    /// brings the whole list back around the entry that was selected.
+    private func setQuery(_ new: String) {
+        guard new != query else {
+            return
+        }
+        query = new
+        preview = nil
+        list(entries)
+        if !query.isEmpty || selectedEntry == nil {
+            selectedID = restingSelection
         }
     }
 
     /// Puts the entry on the clipboard, gives the keyboard back, and pastes. In that
     /// order: the app in front can only take the paste once the panel has let go.
     func paste(_ entry: ClipboardEntry) {
+        followsNewest = false
         recorder.put(entry)
         environment.close()
         environment.pasteIntoFrontApp()
     }
 
+    /// The same with the entry's text alone: no fonts, colours or links come along.
+    /// Copied files go as their paths. A picture has no text and is pasted as it is.
+    func pastePlain(_ entry: ClipboardEntry) {
+        followsNewest = false
+        recorder.putPlainText(entry)
+        environment.close()
+        environment.pasteIntoFrontApp()
+    }
+
     func copy(_ entry: ClipboardEntry) {
+        followsNewest = false
         recorder.put(entry)
         environment.close()
+    }
+
+    func togglePin(_ entry: ClipboardEntry) {
+        followsNewest = false
+        selectedID = entry.id
+        recorder.togglePin(entry.id)
+    }
+
+    func remove(_ entry: ClipboardEntry) {
+        selectedID = entry.id
+        perform(.remove)
     }
 
     /// The panel closes first: the question macOS puts up takes the keyboard.
@@ -153,33 +354,95 @@ final class ClipboardPanelModel: ObservableObject {
     }
 
     private func move(_ move: Move) {
-        guard !entries.isEmpty else {
+        guard !visible.isEmpty else {
             selectedID = nil
             return
         }
-        let current = entries.firstIndex { $0.id == selectedID }
+        let current = selectedIndex
         let index: Int
         switch move {
         case .up: index = max((current ?? 0) - 1, 0)
-        case .down: index = min((current ?? -1) + 1, entries.count - 1)
+        case .down: index = min((current ?? -1) + 1, visible.count - 1)
         case .first: index = 0
-        case .last: index = entries.count - 1
+        case .last: index = visible.count - 1
         }
-        selectedID = entries[index].id
+        selectedID = visible[index].id
+        refreshPreview()
     }
 
-    /// After a removal the entry that takes its place is selected, so that several can
-    /// be removed in a row.
+    /// After a removal the entry that takes its place in the list is selected, so that
+    /// several can be removed in a row.
     private func removeSelected() {
-        guard let index = entries.firstIndex(where: { $0.id == selectedID }) else {
+        guard let index = selectedIndex else {
             return
         }
-        recorder.remove(entries[index].id)
-        selectedID = entries.isEmpty ? nil : entries[min(index, entries.count - 1)].id
+        let removed = visible[index].id
+        let next = visible.indices.contains(index + 1) ? visible[index + 1] : (index > 0 ? visible[index - 1] : nil)
+        selectedID = next?.id
+        recorder.remove(removed)
     }
 
-    /// What a key press in the panel means, or nil when the panel has no use for it.
-    static func command(for event: NSEvent) -> Command? {
+    // MARK: - The preview
+
+    /// Shows an entry in full. Text and file names are there at once; a picture is
+    /// read at a size that fills the panel off the main thread and follows.
+    func show(_ entry: ClipboardEntry) {
+        followsNewest = false
+        selectedID = entry.id
+        var preview = ClipboardPreview(entry, row: details.row(for: entry))
+        guard preview.needsPicture, let data = entry.image?.data else {
+            self.preview = preview
+            return
+        }
+        preview.picture = nil
+        self.preview = preview
+        let id = entry.id
+        environment.inBackground { [environment] in
+            let picture = ClipboardPreview.picture(of: data)
+            environment.onMain { [weak self] in
+                // Only if that entry is still the one being shown.
+                guard let self, self.preview?.id == id else {
+                    return
+                }
+                self.preview?.picture = picture
+            }
+        }
+    }
+
+    /// The preview shows the selected entry; when that changes or goes, so does it.
+    private func refreshPreview() {
+        guard let preview else {
+            return
+        }
+        guard let entry = selectedEntry else {
+            self.preview = nil
+            return
+        }
+        if entry.id != preview.id {
+            show(entry)
+        }
+    }
+
+    // MARK: - Keys
+
+    /// What a key press means in the panel as it is now, or nil when the panel has no
+    /// use for it.
+    func command(for event: NSEvent) -> Command? {
+        guard let command = Self.command(for: event, isFiltering: isFiltering, isPreviewing: preview != nil) else {
+            return nil
+        }
+        // Typing narrows a list. Where there is none, the keys are not the panel's.
+        if case .type = command, content != .list {
+            return nil
+        }
+        return command
+    }
+
+    /// The keys of the digit row, 1 to 9, by where they are on the keyboard: on some
+    /// layouts they type something else without Shift.
+    static let digitKeyCodes: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+
+    static func command(for event: NSEvent, isFiltering: Bool = false, isPreviewing: Bool = false) -> Command? {
         guard event.type == .keyDown else {
             return nil
         }
@@ -190,18 +453,47 @@ final class ClipboardPanelModel: ObservableObject {
         case ([], KeyCode.home), ([.command], KeyCode.upArrow): return .move(.first)
         case ([], KeyCode.end), ([.command], KeyCode.downArrow): return .move(.last)
         case ([], KeyCode.returnKey), ([], KeyCode.keypadEnter): return .paste
-        case ([], KeyCode.delete), ([], KeyCode.forwardDelete): return .remove
+        case ([.shift], KeyCode.returnKey), ([.shift], KeyCode.keypadEnter): return .pastePlain
+        // Backspace edits what was typed for as long as there is any of it, and never
+        // removes an entry then.
+        case ([], KeyCode.delete), ([], KeyCode.forwardDelete), ([.shift], KeyCode.delete):
+            return isFiltering ? .deleteBackward : .remove
+        case ([.option], KeyCode.delete): return isFiltering ? .deleteWordBackward : nil
+        case ([.command], KeyCode.delete), ([.command], KeyCode.forwardDelete): return .remove
         case ([.command, .shift], KeyCode.delete): return .clear
-        case ([], KeyCode.escape): return .close
+        case ([], KeyCode.escape): return .escape
+        case ([], KeyCode.space), ([.shift], KeyCode.space): return isFiltering ? .type(" ") : .togglePreview
+        case ([], KeyCode.pageDown): return isPreviewing ? .scrollPreview(1) : nil
+        case ([], KeyCode.pageUp): return isPreviewing ? .scrollPreview(-1) : nil
         default: break
         }
-        guard modifiers == [.command] else {
+        if modifiers == [.command] {
+            if let digit = digitKeyCodes.firstIndex(of: event.keyCode) {
+                return .pasteRow(digit + 1)
+            }
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "c": return .copy
+            case "w": return .close
+            case "p": return .togglePin
+            // What Finder shows a file in full with.
+            case "y": return .togglePreview
+            default: return nil
+            }
+        }
+        // Anything that types a character narrows the list. Option is how some
+        // characters are typed; with Command or Control held, a key is not typing.
+        guard modifiers.isSubset(of: [.shift, .option]), let characters = event.characters, isPrintable(characters) else {
             return nil
         }
-        switch event.charactersIgnoringModifiers?.lowercased() {
-        case "c": return .copy
-        case "w": return .close
-        default: return nil
+        return .type(characters)
+    }
+
+    /// Whether these are characters to type: not the codes that stand for the arrow
+    /// and function keys, and not a control character.
+    static func isPrintable(_ characters: String) -> Bool {
+        !characters.isEmpty && characters.unicodeScalars.allSatisfy { scalar in
+            scalar.value >= 0x20 && scalar.value != 0x7F && !(0xF700...0xF8FF).contains(scalar.value)
+                && !(0x80...0x9F).contains(scalar.value)
         }
     }
 }
