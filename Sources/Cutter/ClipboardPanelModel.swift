@@ -79,7 +79,7 @@ final class ClipboardPanelModel: ObservableObject {
 
     /// How much can be typed. More than anyone searches for.
     static let queryLimit = 200
-    /// How many rows have a number to paste them by.
+    /// How many rows, from the first, are pasted by ⌘ and their number.
     static let numberedRows = 9
 
     let recorder: ClipboardRecorder
@@ -148,14 +148,6 @@ final class ClipboardPanelModel: ObservableObject {
         case .asks(listed: true): return .needsSetting
         case .denied: return .denied
         }
-    }
-
-    /// The number a row is pasted by with ⌘, or nil for a row beyond the ninth.
-    func number(of entry: ClipboardEntry) -> Int? {
-        guard let index = visible.prefix(Self.numberedRows).firstIndex(where: { $0.id == entry.id }) else {
-            return nil
-        }
-        return index + 1
     }
 
     // MARK: - Opening and closing

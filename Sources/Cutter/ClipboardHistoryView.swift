@@ -292,14 +292,22 @@ struct ClipboardHistoryView: View {
     static let size = CGSize(width: 680, height: 540)
     static let pictureSize: CGFloat = 40
     private static let padding: CGFloat = 22
+    /// From the panel's edge to the filter line and to the rows.
+    private static let edge: CGFloat = 12
 
+    /// The filter line, the list or what stands in for it, and the buttons. The panel
+    /// has no title: it is opened by its own shortcut and shows what it is.
     var body: some View {
         VStack(spacing: 0) {
-            header
+            // Where there is no list there is nothing to filter, and nothing above the
+            // message that fills the panel: no line and no rule.
             if model.content == .list {
                 filter
+                if model.recorder.access != .allowed {
+                    notRecording
+                }
+                Divider()
             }
-            Divider()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
@@ -310,27 +318,17 @@ struct ClipboardHistoryView: View {
         .withoutAnimations()
     }
 
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Clipboard History")
-                .font(.headline)
-            Spacer()
-            if model.recorder.access != .allowed {
-                Label(Self.notRecordingLabel(notKept: model.recorder.copiesNotRead), systemImage: "pause.circle")
-                    .labelStyle(.titleAndIcon)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .help("macOS is not letting Cutter read the clipboard. See System Settings > Privacy & Security > Paste from Other Apps.")
-            } else {
-                Text("Kept until Cutter quits")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .help("The history is in memory only. Nothing of it is written to disk.")
-            }
-        }
-        .padding(.horizontal, Self.padding)
-        .padding(.top, 16)
-        .padding(.bottom, model.content == .list ? 8 : 12)
+    /// Shown only while entries are listed and macOS has stopped letting Cutter read
+    /// the clipboard: without it the list would look as if it were still growing.
+    private var notRecording: some View {
+        Label(Self.notRecordingLabel(notKept: model.recorder.copiesNotRead), systemImage: "pause.circle")
+            .labelStyle(.titleAndIcon)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Self.padding)
+            .padding(.bottom, 9)
+            .help("macOS is not letting Cutter read the clipboard. See System Settings > Privacy & Security > Paste from Other Apps.")
     }
 
     /// What was typed, where a search field would be. There is no field to click into:
@@ -356,17 +354,16 @@ struct ClipboardHistoryView: View {
                     .lineLimit(1)
                     .truncationMode(.head)
             }
-            Spacer(minLength: 8)
-            Text(Self.hint(isFiltering: model.isFiltering, isPreviewing: model.preview != nil, isSelected: model.queryIsSelected))
-                .font(.caption)
-                .foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
         }
         .font(.body)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.quaternary.opacity(0.6)))
-        .padding(.horizontal, Self.padding - 9)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.quaternary.opacity(0.6)))
+        // The same room above it and beside it, since it is the first thing in the panel.
+        .padding(.horizontal, Self.edge)
+        .padding(.top, Self.edge)
+        .padding(.bottom, 11)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.query.isEmpty ? "Filter: type to filter" : "Filter: \(model.query)\(model.queryIsSelected ? ", selected" : "")")
     }
@@ -432,7 +429,6 @@ struct ClipboardHistoryView: View {
                             entry: entry,
                             row: model.details.row(for: entry),
                             isSelected: model.selectedID == entry.id,
-                            number: model.number(of: entry),
                             thumbnails: thumbnails,
                             now: now
                         )
@@ -460,7 +456,7 @@ struct ClipboardHistoryView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, Self.edge)
                 .padding(.vertical, 8)
             }
             // The selected row is kept in view: when another is selected, and when it
@@ -522,17 +518,6 @@ struct ClipboardHistoryView: View {
         .padding(.bottom, 16)
     }
 
-    /// The keys worth knowing in the panel as it is now.
-    static func hint(isFiltering: Bool, isPreviewing: Bool, isSelected: Bool = false) -> String {
-        if isPreviewing {
-            return "Space or Esc closes the preview · ↑ ↓ shows the next"
-        }
-        if isSelected {
-            return "Type to replace · ⌫ clears"
-        }
-        return isFiltering ? "Esc clears · ⌘A selects · ⌘Y previews" : "Space previews · ⌘1–9 pastes · ⌘P pins"
-    }
-
     static func notRecordingLabel(notKept: Int) -> String {
         switch notKept {
         case 0: return "Not recording"
@@ -570,7 +555,7 @@ struct ClipboardHistoryView: View {
 /// One entry: a picture that says what kind of thing it is, with the icon of the app it
 /// came from at its corner; a title in a person's terms; and below that its kind, the
 /// app's name and how long ago it was copied. At the end of the row, a pin if it is
-/// pinned and the number it is pasted by.
+/// pinned.
 ///
 /// Everything it shows was worked out before: drawing a row reads nothing of its entry
 /// but its date and whether it is pinned.
@@ -578,7 +563,6 @@ private struct ClipboardRow: View {
     let entry: ClipboardEntry
     let row: ClipboardRowDetails.Row
     let isSelected: Bool
-    let number: Int?
     let thumbnails: ClipboardThumbnails
     let now: Date
 
@@ -622,12 +606,6 @@ private struct ClipboardRow: View {
                     .font(.caption)
                     .foregroundStyle(quiet)
                     .help("Pinned: stays at the top and is kept when the history is cleared")
-            }
-            if let number {
-                Text("⌘\(number)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(quiet)
-                    .frame(minWidth: 22, alignment: .trailing)
             }
         }
         .padding(.horizontal, 10)

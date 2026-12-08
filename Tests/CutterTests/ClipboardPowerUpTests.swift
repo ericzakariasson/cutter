@@ -505,7 +505,6 @@ private final class Desk {
         // Again changes nothing.
         desk.model.perform(.selectAll)
         #expect(desk.model.queryIsSelected)
-        #expect(ClipboardHistoryView.hint(isFiltering: true, isPreviewing: false, isSelected: true) == "Type to replace · ⌫ clears")
     }
 
     /// Backspace on a selected filter clears all of it, and removes no entry.
@@ -932,16 +931,29 @@ private final class Desk {
         #expect(desk.steps.count == 4)
     }
 
-    @Test func theFirstNineRowsHaveANumber() {
+    /// The rows show no numbers; the keys count from the first row all the same, as
+    /// far as the ninth.
+    @Test func theFirstNineRowsArePastedByTheirNumber() {
         let desk = Desk()
         (1...12).forEach { desk.copy("copy \($0)") }
         desk.model.prepare()
-        #expect(desk.model.visible.map { desk.model.number(of: $0) } == [1, 2, 3, 4, 5, 6, 7, 8, 9, nil, nil, nil])
-        desk.type("copy 1")
-        // copy 12, 11, 10 and 1.
-        #expect(desk.model.visible.map { desk.model.number(of: $0) } == [1, 2, 3, 4])
-        desk.model.perform(.pasteRow(9))
+        #expect(ClipboardPanelModel.numberedRows == 9)
+        // There is no tenth.
+        desk.model.perform(.pasteRow(10))
         #expect(desk.steps.isEmpty)
+        desk.model.perform(.pasteRow(9))
+        #expect(desk.pasteboard.string(forType: .string) == "copy 4")
+        #expect(desk.steps == ["close", "paste"])
+
+        // With a filter on, the keys count the matches: four of them here.
+        desk.model.prepare()
+        desk.type("copy 1")
+        #expect(desk.visible == ["copy 12", "copy 11", "copy 10", "copy 1"])
+        desk.model.perform(.pasteRow(9))
+        desk.model.perform(.pasteRow(5))
+        #expect(desk.steps.count == 2)
+        desk.model.perform(.pasteRow(4))
+        #expect(desk.pasteboard.string(forType: .string) == "copy 1")
     }
 
     /// The digit keys are known by where they are, since some layouts need Shift to
@@ -997,7 +1009,6 @@ private final class Desk {
         // The pins are a key away, and have the first numbers.
         desk.model.perform(.move(.up))
         #expect(desk.selected == "two")
-        #expect(desk.model.number(of: desk.entry("one")) == 1)
         desk.model.perform(.pasteRow(1))
         #expect(desk.pasteboard.string(forType: .string) == "one")
         // Pasted, a pinned entry is where it was.
@@ -1308,10 +1319,7 @@ private final class Desk {
         #expect(scrollView.contentView.bounds.origin.y == 0)
     }
 
-    @Test func theHintsNameTheKeysOfTheMoment() {
-        #expect(ClipboardHistoryView.hint(isFiltering: false, isPreviewing: false).contains("Space previews"))
-        #expect(ClipboardHistoryView.hint(isFiltering: true, isPreviewing: false).contains("Esc clears"))
-        #expect(ClipboardHistoryView.hint(isFiltering: true, isPreviewing: true).contains("closes the preview"))
+    @Test func theCountSaysHowManyOfHowManyWhileFiltering() {
         #expect(ClipboardHistoryView.countLabel(shown: 3, of: 10) == "3 of 10")
         #expect(ClipboardHistoryView.countLabel(shown: 10, of: 10) == "10 items")
         #expect(ClipboardHistoryView.countLabel(shown: 1, of: 1) == "1 item")
