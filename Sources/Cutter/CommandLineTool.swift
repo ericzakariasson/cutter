@@ -26,7 +26,7 @@ enum CommandLineTool {
         case "--snapshot-settings":
             return snapshotSettings(to: arguments.dropFirst().first)
         case "--snapshot-screenshots":
-            return ScreenshotPanelSnapshot.run(to: arguments.dropFirst().first)
+            return ScreenshotPanelSnapshot.run(to: arguments.dropFirst().first, state: arguments.dropFirst(2).first)
         case "--snapshot-markup":
             return snapshotMarkupWindow(to: arguments.dropFirst().first)
         case "--snapshot-clipboard":

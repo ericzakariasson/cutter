@@ -725,6 +725,61 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
     }
 }
 
+/// The off-screen drawing of the panel, which is how its layout is looked at before it
+/// ships: with made-up pictures in a temporary folder, and with none.
+@MainActor
+@Suite struct ScreenshotPanelDrawingTests {
+    @Test(arguments: ["list", "empty"])
+    func thePanelIsDrawnWithScreenshotsAndWithNone(_ state: String) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("CutterTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("\(state).png")
+
+        #expect(ScreenshotPanelSnapshot.run(to: file.path, state: state) == 0)
+        let drawn = try #require(NSBitmapImageRep(data: Data(contentsOf: file)))
+        // The whole panel, at the size the panel has.
+        #expect(CGFloat(drawn.pixelsWide) / CGFloat(drawn.pixelsHigh) == ScreenshotBrowserView.size.width / ScreenshotBrowserView.size.height)
+        #expect(drawn.pixelsWide >= Int(ScreenshotBrowserView.size.width))
+    }
+
+    @Test func withoutAFileToWriteNothingIsDrawn() {
+        #expect(ScreenshotPanelSnapshot.run(to: nil) == 2)
+    }
+
+    /// The panel has no title row: the first row of thumbnails is as far from the top
+    /// as from the sides. Seen in the drawing as a selected cell, the first, whose
+    /// fill begins the same distance from the top edge as from the left edge.
+    @Test func theFirstRowIsAsFarFromTheTopAsFromTheSide() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("CutterTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("list.png")
+        #expect(ScreenshotPanelSnapshot.run(to: file.path, state: "list") == 0)
+        let drawn = try #require(NSBitmapImageRep(data: Data(contentsOf: file)))
+        let scale = CGFloat(drawn.pixelsWide) / ScreenshotBrowserView.size.width
+
+        // The background is one flat colour; the first thing that differs from it,
+        // going right along the middle of the first row and going down its middle
+        // column, is the selected cell's fill.
+        func differs(_ x: Int, _ y: Int, from corner: NSColor) -> Bool {
+            guard let colour = drawn.colorAt(x: x, y: y) else {
+                return false
+            }
+            return abs(colour.redComponent - corner.redComponent) + abs(colour.greenComponent - corner.greenComponent)
+                + abs(colour.blueComponent - corner.blueComponent) > 0.02
+        }
+        let corner = try #require(drawn.colorAt(x: 2, y: 2))
+        let row = Int(80 * scale), column = Int(100 * scale)
+        let fromLeft = try #require((0..<drawn.pixelsWide / 2).first { differs($0, row, from: corner) })
+        let fromTop = try #require((0..<drawn.pixelsHigh / 2).first { differs(column, $0, from: corner) })
+        #expect(abs(CGFloat(fromLeft - fromTop) / scale) <= 1.5)
+        // And that distance is the panel's side padding, not the bare 8 points the
+        // grid had above it while a header stood there.
+        #expect(CGFloat(fromTop) / scale > 15)
+    }
+}
+
 @Suite struct ScreenshotClipboardTests {
     /// A pasteboard of the test's own; the real clipboard is never touched.
     private func pasteboard() -> NSPasteboard {

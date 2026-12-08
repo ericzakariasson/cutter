@@ -10,11 +10,13 @@ import SwiftUI
 /// blur, takes its look from what is behind the window and cannot be drawn off-screen.
 /// Debug builds only:
 ///
-///     .build/debug/Cutter --snapshot-screenshots <file.png>
+///     .build/debug/Cutter --snapshot-screenshots <file.png> [list | empty]
+///
+/// `empty` draws the panel as it is when the folder holds no screenshot.
 enum ScreenshotPanelSnapshot {
-    static func run(to path: String?) -> Int32 {
+    static func run(to path: String?, state: String? = nil) -> Int32 {
         guard let path else {
-            print("usage: Cutter --snapshot-screenshots <file.png>")
+            print("usage: Cutter --snapshot-screenshots <file.png> [list | empty]")
             return 2
         }
         _ = NSApplication.shared
@@ -26,7 +28,9 @@ enum ScreenshotPanelSnapshot {
 
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try writeSamples(to: folder)
+            if state != "empty" {
+                try writeSamples(to: folder)
+            }
 
             var environment = ScreenshotBrowserModel.Environment()
             environment.location = { (folder, nil) }

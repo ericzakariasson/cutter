@@ -101,39 +101,21 @@ struct ScreenshotBrowserView: View {
             .withoutAnimations()
     }
 
-    /// Header, list and footer stacked, with the system's separator lines between them.
+    /// The thumbnails, or what stands in for them, and below them the buttons, with
+    /// the system's separator line between. The panel has no title: it is opened by
+    /// its own shortcut and shows what it is.
     ///
-    /// macOS 26 can instead let the list scroll beneath the bars and soften it there
+    /// macOS 26 can instead let the list scroll beneath the bar and soften it there
     /// (`safeAreaBar` with a scroll edge effect). That is left out on purpose: drawn
     /// off-screen, which is the only way this panel can be checked before it ships, the
     /// list came out empty with it.
     private var layout: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             footer
         }
-    }
-
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Recent Screenshots")
-                .font(.headline)
-            Spacer()
-            if let folder = model.folder {
-                Label(folder.lastPathComponent, systemImage: "folder")
-                    .labelStyle(.titleAndIcon)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .help(folder.path)
-            }
-        }
-        .padding(.horizontal, Self.padding)
-        .padding(.top, 16)
-        .padding(.bottom, 12)
     }
 
     @ViewBuilder private var content: some View {
@@ -211,7 +193,9 @@ struct ScreenshotBrowserView: View {
                     }
                 }
                 .padding(.horizontal, Self.padding)
-                .padding(.vertical, 8)
+                // The first row is as far from the top of the panel as from its sides.
+                .padding(.top, Self.padding)
+                .padding(.bottom, 8)
             }
             .onChange(of: model.selectedScreenshot?.url) { selected in
                 if let selected {
