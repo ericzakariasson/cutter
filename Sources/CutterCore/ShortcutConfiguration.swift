@@ -14,15 +14,21 @@ public struct ShortcutConfiguration: Codable, Equatable, Sendable {
     /// newer version survive a round trip through an older one.
     private var choices: [String: Choice]
 
+    /// The modifiers every default shortcut is held with: Control and Command.
+    ///
+    /// They were Control and Option before. A setup that never chose a shortcut of its
+    /// own moves with the defaults; a shortcut that was chosen stays as it was chosen.
+    public static let defaultModifiers: KeyCombo.Modifiers = [.control, .command]
+
     public static let defaultShortcuts: [WindowAction: KeyCombo] = [
-        .maximize: KeyCombo(keyCode: KeyCode.returnKey, modifiers: [.control, .option]),
-        .leftHalf: KeyCombo(keyCode: KeyCode.leftArrow, modifiers: [.control, .option]),
-        .rightHalf: KeyCombo(keyCode: KeyCode.rightArrow, modifiers: [.control, .option]),
-        .previousDisplay: KeyCombo(keyCode: KeyCode.upArrow, modifiers: [.control, .option]),
-        .nextDisplay: KeyCombo(keyCode: KeyCode.downArrow, modifiers: [.control, .option]),
-        .recentScreenshots: KeyCombo(keyCode: KeyCode.s, modifiers: [.control, .option]),
-        .emojiAndSymbols: KeyCombo(keyCode: KeyCode.e, modifiers: [.control, .option]),
-        .clipboardHistory: KeyCombo(keyCode: KeyCode.v, modifiers: [.control, .option]),
+        .maximize: KeyCombo(keyCode: KeyCode.returnKey, modifiers: defaultModifiers),
+        .leftHalf: KeyCombo(keyCode: KeyCode.leftArrow, modifiers: defaultModifiers),
+        .rightHalf: KeyCombo(keyCode: KeyCode.rightArrow, modifiers: defaultModifiers),
+        .previousDisplay: KeyCombo(keyCode: KeyCode.upArrow, modifiers: defaultModifiers),
+        .nextDisplay: KeyCombo(keyCode: KeyCode.downArrow, modifiers: defaultModifiers),
+        .recentScreenshots: KeyCombo(keyCode: KeyCode.s, modifiers: defaultModifiers),
+        .emojiAndSymbols: KeyCombo(keyCode: KeyCode.e, modifiers: defaultModifiers),
+        .clipboardHistory: KeyCombo(keyCode: KeyCode.v, modifiers: defaultModifiers),
     ]
 
     public init() {

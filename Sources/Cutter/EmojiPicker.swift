@@ -197,7 +197,7 @@ extension EmojiPicker {
     ///
     /// The events come from a source of their own, which knows nothing of the keys held
     /// on the keyboard, and carry exactly Control and Command: whatever else is down,
-    /// Option from Cutter's default shortcut for one, is not in them.
+    /// the E of Cutter's default shortcut for one, is not in them.
     static func keystrokeEvents() -> [CGEvent]? {
         guard let source = CGEventSource(stateID: .privateState) else {
             return nil

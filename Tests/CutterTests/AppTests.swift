@@ -74,14 +74,16 @@ private let keyT: UInt16 = 17
 private let usLayout: [UInt16: String] = [keyA: "a", keyC: "c", keyQ: "q", keyT: "t"]
 
 private let controlOption: KeyCombo.Modifiers = [.control, .option]
+/// The modifiers of every default shortcut.
+private let controlCommand = ShortcutConfiguration.defaultModifiers
 private let defaultCount = ShortcutConfiguration.defaultShortcuts.count
 /// What stays registered without Accessibility access: the two actions that move no window.
 private let screenshotsShortcutOnly: [WindowAction: KeyCombo] = [
-    .recentScreenshots: KeyCombo(keyCode: KeyCode.s, modifiers: controlOption),
-    .emojiAndSymbols: KeyCombo(keyCode: KeyCode.e, modifiers: controlOption),
-    .clipboardHistory: KeyCombo(keyCode: KeyCode.v, modifiers: controlOption),
+    .recentScreenshots: KeyCombo(keyCode: KeyCode.s, modifiers: controlCommand),
+    .emojiAndSymbols: KeyCombo(keyCode: KeyCode.e, modifiers: controlCommand),
+    .clipboardHistory: KeyCombo(keyCode: KeyCode.v, modifiers: controlCommand),
 ]
-private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers: controlOption)
+private let controlCommandReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers: controlCommand)
 
 @MainActor
 @Suite struct ShortcutRecorderTests {
@@ -252,14 +254,14 @@ private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers
         let secondLaunch = makeModel(storage: storage)
         #expect(secondLaunch.configuration.shortcut(for: .topLeft) == commandOptionT)
         #expect(secondLaunch.configuration.shortcut(for: .rightHalf) == nil)
-        #expect(secondLaunch.configuration.shortcut(for: .maximize) == controlOptionReturn)
+        #expect(secondLaunch.configuration.shortcut(for: .maximize) == controlCommandReturn)
     }
 
     @Test func takingAnotherActionsShortcutIsExplained() {
         let model = makeModel()
-        model.setShortcut(controlOptionReturn, for: .toggleFullScreen)
+        model.setShortcut(controlCommandReturn, for: .toggleFullScreen)
         #expect(model.configuration.shortcut(for: .maximize) == nil)
-        #expect(model.notice == "⌃⌥↩ now triggers Toggle Full Screen instead of Maximize.")
+        #expect(model.notice == "⌃⌘↩ now triggers Toggle Full Screen instead of Maximize.")
 
         model.resetToDefaults()
         #expect(model.notice == nil)
@@ -348,7 +350,7 @@ private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers
         model.showEmojiAndSymbols = { shown += 1 }
         model.toggleRecentScreenshots = { toggles += 1 }
 
-        #expect(hotKeys.registered[.emojiAndSymbols] == KeyCombo(keyCode: KeyCode.e, modifiers: controlOption))
+        #expect(hotKeys.registered[.emojiAndSymbols] == KeyCombo(keyCode: KeyCode.e, modifiers: controlCommand))
         hotKeys.onHotKey?(.emojiAndSymbols)
         #expect(shown == 1)
         #expect(toggles == 0)
@@ -365,7 +367,7 @@ private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers
         model.toggleRecentScreenshots = { others += 1 }
         model.showEmojiAndSymbols = { others += 1 }
 
-        #expect(hotKeys.registered[.clipboardHistory] == KeyCombo(keyCode: KeyCode.v, modifiers: controlOption))
+        #expect(hotKeys.registered[.clipboardHistory] == KeyCombo(keyCode: KeyCode.v, modifiers: controlCommand))
         hotKeys.onHotKey?(.clipboardHistory)
         #expect(toggles == 1)
         #expect(others == 0)
@@ -446,19 +448,19 @@ private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers
 
         let maximize = try #require(menu.item(withTitle: "Maximize"))
         #expect(maximize.keyEquivalent == "\r")
-        #expect(maximize.keyEquivalentModifierMask == [.control, .option])
+        #expect(maximize.keyEquivalentModifierMask == [.control, .command])
 
         let leftHalf = try #require(menu.item(withTitle: "Left Half"))
         #expect(leftHalf.keyEquivalent.unicodeScalars.first?.value == UInt32(NSLeftArrowFunctionKey))
-        #expect(leftHalf.keyEquivalentModifierMask == [.control, .option])
+        #expect(leftHalf.keyEquivalentModifierMask == [.control, .command])
 
         let previousDisplay = try #require(menu.item(withTitle: "Move to Previous Display"))
         #expect(previousDisplay.keyEquivalent.unicodeScalars.first?.value == UInt32(NSUpArrowFunctionKey))
-        #expect(previousDisplay.keyEquivalentModifierMask == [.control, .option])
+        #expect(previousDisplay.keyEquivalentModifierMask == [.control, .command])
 
         let nextDisplay = try #require(menu.item(withTitle: "Move to Next Display"))
         #expect(nextDisplay.keyEquivalent.unicodeScalars.first?.value == UInt32(NSDownArrowFunctionKey))
-        #expect(nextDisplay.keyEquivalentModifierMask == [.control, .option])
+        #expect(nextDisplay.keyEquivalentModifierMask == [.control, .command])
 
         #expect(try #require(menu.item(withTitle: "Top Half")).keyEquivalent == "")
         #expect(try #require(menu.item(withTitle: "Bottom Half")).keyEquivalent == "")
@@ -491,19 +493,20 @@ private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers
 @Suite struct KeyComboFormatterTests {
     @Test func defaultShortcutsReadAsInMenus() {
         let expected: [WindowAction: String] = [
-            .maximize: "⌃⌥↩",
-            .leftHalf: "⌃⌥←",
-            .rightHalf: "⌃⌥→",
-            .previousDisplay: "⌃⌥↑",
-            .nextDisplay: "⌃⌥↓",
+            .maximize: "⌃⌘↩",
+            .leftHalf: "⌃⌘←",
+            .rightHalf: "⌃⌘→",
+            .previousDisplay: "⌃⌘↑",
+            .nextDisplay: "⌃⌘↓",
         ]
         // The other three defaults, for the screenshots, the emoji picker and the
         // clipboard history, are letter keys and read differently on other keyboard
         // layouts. Their modifiers do not.
         let defaults = ShortcutConfiguration.defaultShortcuts
         #expect(defaults.count == expected.count + 3)
-        #expect(defaults[.clipboardHistory]?.modifiers.symbols == "⌃⌥")
-        #expect(defaults[.emojiAndSymbols]?.modifiers.symbols == "⌃⌥")
+        #expect(defaults[.clipboardHistory]?.modifiers.symbols == "⌃⌘")
+        #expect(defaults[.emojiAndSymbols]?.modifiers.symbols == "⌃⌘")
+        #expect(defaults[.recentScreenshots]?.modifiers.symbols == "⌃⌘")
         for (action, string) in expected {
             let combo = defaults[action]
             #expect(combo.map(KeyComboFormatter.string(for:)) == string)
@@ -515,6 +518,7 @@ private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers
         let modifiers: KeyCombo.Modifiers = [.command, .shift]
         #expect(modifiers.carbonFlags == UInt32(cmdKey | shiftKey))
         #expect(KeyCombo.Modifiers([.control, .option]).carbonFlags == UInt32(controlKey | optionKey))
+        #expect(ShortcutConfiguration.defaultModifiers.carbonFlags == UInt32(controlKey | cmdKey))
         #expect(KeyCombo.Modifiers(modifiers.eventFlags) == modifiers)
         #expect(KeyCombo.Modifiers([.command, .capsLock, .numericPad, .function]) == [.command])
     }

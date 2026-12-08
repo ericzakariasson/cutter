@@ -62,7 +62,8 @@ private let specialKeys: [SpecialKey] = [
 
 private let keypadOne: UInt16 = 83
 private let mainRowOne: UInt16 = 18
-private let controlOption: KeyCombo.Modifiers = [.control, .option]
+/// The modifiers of Cutter's default shortcuts, which is what its menu mostly shows.
+private let controlCommand = ShortcutConfiguration.defaultModifiers
 
 /// A key-down event as the system builds one for a key press: the characters come from
 /// the key code and the keyboard layout. It is only handed to the menu in this process,
@@ -70,14 +71,14 @@ private let controlOption: KeyCombo.Modifiers = [.control, .option]
 private func keyPress(
     _ keyCode: UInt16,
     _ extraFlags: CGEventFlags = [],
-    modifiers: KeyCombo.Modifiers = controlOption
+    modifiers: KeyCombo.Modifiers = controlCommand
 ) throws -> NSEvent {
     let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true))
     event.flags = modifiers.cgEventFlags.union(extraFlags)
     return try #require(NSEvent(cgEvent: event))
 }
 
-/// Cutter's menu with one shortcut, ⌃⌥ plus the given key on Maximize, and nothing else.
+/// Cutter's menu with one shortcut, ⌃⌘ plus the given key on Maximize, and nothing else.
 @MainActor
 private final class MenuHarness {
     let model: AppModel
@@ -88,7 +89,7 @@ private final class MenuHarness {
     private var eventBeingHandled: NSEvent?
 
     convenience init(shortcutKey keyCode: UInt16) {
-        self.init(shortcut: KeyCombo(keyCode: keyCode, modifiers: controlOption))
+        self.init(shortcut: KeyCombo(keyCode: keyCode, modifiers: controlCommand))
     }
 
     init(shortcut: KeyCombo) {
@@ -164,7 +165,7 @@ private final class MenuHarness {
 
         let item = MenuHarness(shortcutKey: key.keyCode).maximizeItem
         #expect(item.keyEquivalent.unicodeScalars.map(\.value) == [key.menuKeyEquivalent])
-        #expect(item.keyEquivalentModifierMask == [.control, .option])
+        #expect(item.keyEquivalentModifierMask == [.control, .command])
     }
 
     @Test func theArrowKeysUseTheFunctionKeyCharactersNotTheOldControlCharacters() {
@@ -190,7 +191,7 @@ private final class MenuHarness {
     @Test(arguments: specialKeys)
     fileprivate func settingsAndTheRecorderShowTheKeyTheSameWay(key: SpecialKey) {
         #expect(KeyComboFormatter.keyName(for: key.keyCode) == key.label)
-        #expect(KeyComboFormatter.string(for: KeyCombo(keyCode: key.keyCode, modifiers: controlOption)) == "⌃⌥" + key.label)
+        #expect(KeyComboFormatter.string(for: KeyCombo(keyCode: key.keyCode, modifiers: controlCommand)) == "⌃⌘" + key.label)
     }
 
     @Test func aLetterKeyWorksWithTheMenuOpen() throws {
@@ -242,7 +243,7 @@ private final class MenuHarness {
     }
 
     @Test func onlyTheSameCharacterOnAnotherKeyIsHeldBack() throws {
-        let keypadShortcut = KeyCombo(keyCode: keypadOne, modifiers: controlOption)
+        let keypadShortcut = KeyCombo(keyCode: keypadOne, modifiers: controlCommand)
         #expect(StatusMenuController.isShortcutOnAnotherKey(try keyPress(mainRowOne), for: keypadShortcut))
         #expect(!StatusMenuController.isShortcutOnAnotherKey(try keyPress(keypadOne, .maskNumericPad), for: keypadShortcut))
         // Another character, or other modifiers, is not this shortcut at all.
@@ -255,10 +256,10 @@ private final class MenuHarness {
     @Test(arguments: [KeyCode.keypadClear, KeyCode.help])
     func aKeyTheMenuCannotExpressKeepsItsGlobalShortcutWhileTheMenuIsOpen(keyCode: UInt16) {
         #expect(KeyComboFormatter.menuKeyEquivalent(for: keyCode) == nil)
-        #expect(!KeyComboFormatter.menuAnswers(to: KeyCombo(keyCode: keyCode, modifiers: controlOption)))
+        #expect(!KeyComboFormatter.menuAnswers(to: KeyCombo(keyCode: keyCode, modifiers: controlCommand)))
 
         let harness = MenuHarness(shortcutKey: keyCode)
-        let combo = KeyCombo(keyCode: keyCode, modifiers: controlOption)
+        let combo = KeyCombo(keyCode: keyCode, modifiers: controlCommand)
         #expect(harness.maximizeItem.keyEquivalent == "")
         #expect(harness.hotKeys.registered == [.maximize: combo])
 
@@ -292,12 +293,13 @@ private final class MenuHarness {
     private static let sampleKeyCodes: [UInt16] = [0, 17, 18, 27, 33, 44, 47, 50, 36, 48, 49, 51, 53, 65, 75, 83, 96, 115, 117, 123, 126]
 
     /// Where Cutter gives up the global shortcut, AppKit's menu must really run the item.
-    /// Run for every key with the default modifiers and with ⇧⌘, the one combination
+    /// Run for every key with the default modifiers, with ⌃⌥, which were the defaults
+    /// before and are what many setups still have, and with ⇧⌘, the one combination
     /// with an exception; AppKit pauses about 50 ms per item it runs, so the other
     /// modifiers get a cross-section of keys.
     @Test(arguments: zip(
-        [[.control, .option], [.command, .shift], [.command], [.control, .shift], [.option, .command], [.control, .option, .shift, .command]] as [KeyCombo.Modifiers],
-        [true, true, false, false, false, false]
+        [[.control, .command], [.control, .option], [.command, .shift], [.command], [.control, .shift], [.option, .command], [.control, .option, .shift, .command]] as [KeyCombo.Modifiers],
+        [true, true, true, false, false, false, false]
     ))
     func everyShortcutIsAnsweredByTheMenuOrStaysRegistered(modifiers: KeyCombo.Modifiers, everyKey: Bool) throws {
         var answeredByTheMenu = 0
@@ -342,7 +344,7 @@ private final class MenuHarness {
         #expect(harness.hotKeys.registered == [.maximize: combo])
 
         // The same key with other modifiers is an ordinary menu shortcut.
-        #expect(KeyComboFormatter.menuAnswers(to: KeyCombo(keyCode: slash, modifiers: controlOption)))
+        #expect(KeyComboFormatter.menuAnswers(to: KeyCombo(keyCode: slash, modifiers: controlCommand)))
     }
 
     @Test func settingsAndQuitKeepTheirOwnShortcutsInTheMenu() {

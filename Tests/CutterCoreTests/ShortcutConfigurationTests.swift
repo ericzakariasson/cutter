@@ -3,47 +3,49 @@ import Testing
 
 @testable import CutterCore
 
+private let controlCommand: KeyCombo.Modifiers = [.control, .command]
 private let controlOption: KeyCombo.Modifiers = [.control, .option]
-private let controlOptionReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers: controlOption)
-private let controlOptionLeft = KeyCombo(keyCode: KeyCode.leftArrow, modifiers: controlOption)
-private let controlOptionRight = KeyCombo(keyCode: KeyCode.rightArrow, modifiers: controlOption)
-private let controlOptionUp = KeyCombo(keyCode: KeyCode.upArrow, modifiers: controlOption)
-private let controlOptionDown = KeyCombo(keyCode: KeyCode.downArrow, modifiers: controlOption)
+private let controlCommandReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers: controlCommand)
+private let controlCommandLeft = KeyCombo(keyCode: KeyCode.leftArrow, modifiers: controlCommand)
+private let controlCommandRight = KeyCombo(keyCode: KeyCode.rightArrow, modifiers: controlCommand)
+private let controlCommandUp = KeyCombo(keyCode: KeyCode.upArrow, modifiers: controlCommand)
+private let controlCommandDown = KeyCombo(keyCode: KeyCode.downArrow, modifiers: controlCommand)
 private let commandReturn = KeyCombo(keyCode: KeyCode.returnKey, modifiers: [.command])
 private let commandShiftLeft = KeyCombo(keyCode: KeyCode.leftArrow, modifiers: [.command, .shift])
 private let commandShiftRight = KeyCombo(keyCode: KeyCode.rightArrow, modifiers: [.command, .shift])
 private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option])
 
 @Suite struct ShortcutConfigurationTests {
-    @Test func defaultsAreControlOptionReturnArrowsAndS() {
+    @Test func defaultsAreControlCommandWithReturnTheArrowsAndThreeLetters() {
         let configuration = ShortcutConfiguration()
-        #expect(configuration.shortcut(for: .maximize) == controlOptionReturn)
-        #expect(configuration.shortcut(for: .leftHalf) == controlOptionLeft)
-        #expect(configuration.shortcut(for: .rightHalf) == controlOptionRight)
-        #expect(configuration.shortcut(for: .previousDisplay) == controlOptionUp)
-        #expect(configuration.shortcut(for: .nextDisplay) == controlOptionDown)
-        #expect(configuration.shortcut(for: .recentScreenshots) == KeyCombo(keyCode: KeyCode.s, modifiers: controlOption))
+        #expect(configuration.shortcut(for: .maximize) == controlCommandReturn)
+        #expect(configuration.shortcut(for: .leftHalf) == controlCommandLeft)
+        #expect(configuration.shortcut(for: .rightHalf) == controlCommandRight)
+        #expect(configuration.shortcut(for: .previousDisplay) == controlCommandUp)
+        #expect(configuration.shortcut(for: .nextDisplay) == controlCommandDown)
+        #expect(configuration.shortcut(for: .recentScreenshots) == KeyCombo(keyCode: KeyCode.s, modifiers: controlCommand))
 
-        #expect(configuration.shortcut(for: .emojiAndSymbols) == KeyCombo(keyCode: KeyCode.e, modifiers: controlOption))
+        #expect(configuration.shortcut(for: .emojiAndSymbols) == KeyCombo(keyCode: KeyCode.e, modifiers: controlCommand))
 
         let assigned = configuration.assignments.map(\.action)
-        #expect(configuration.shortcut(for: .clipboardHistory) == KeyCombo(keyCode: KeyCode.v, modifiers: controlOption))
+        #expect(configuration.shortcut(for: .clipboardHistory) == KeyCombo(keyCode: KeyCode.v, modifiers: controlCommand))
         #expect(assigned == [.maximize, .leftHalf, .rightHalf, .previousDisplay, .nextDisplay, .recentScreenshots, .emojiAndSymbols, .clipboardHistory])
         #expect(configuration.isDefault)
     }
 
-    @Test func everyDefaultUsesControlOption() {
+    @Test func everyDefaultUsesControlCommand() {
+        #expect(ShortcutConfiguration.defaultModifiers == controlCommand)
         for (_, combo) in ShortcutConfiguration.defaultShortcuts {
-            #expect(combo.modifiers == controlOption)
+            #expect(combo.modifiers == controlCommand)
         }
     }
 
-    /// The emoji shortcut arrives as a default in a later version too. Someone who has
-    /// already put ⌃⌥E on another action keeps it there.
-    @Test func aSavedControlOptionEKeepsItsActionWhenTheEmojiDefaultArrives() throws {
-        let json = #"{"topRight":{"combo":{"keyCode":14,"modifiers":3}}}"#
+    /// A default can arrive, or move, in a later version. Someone who has already put
+    /// ⌃⌘E on another action keeps it there, and the emoji picker then has no default.
+    @Test func aSavedControlCommandEKeepsItsActionWhenTheEmojiDefaultArrives() throws {
+        let json = #"{"topRight":{"combo":{"keyCode":14,"modifiers":9}}}"#
         let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
-        #expect(decoded.shortcut(for: .topRight) == KeyCombo(keyCode: KeyCode.e, modifiers: controlOption))
+        #expect(decoded.shortcut(for: .topRight) == KeyCombo(keyCode: KeyCode.e, modifiers: controlCommand))
         #expect(decoded.shortcut(for: .emojiAndSymbols) == nil)
     }
 
@@ -53,19 +55,19 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         let json = #"{"emojiAndSymbols":{"combo":{"keyCode":14,"modifiers":5}}}"#
         let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
         #expect(decoded.shortcut(for: .emojiAndSymbols) == KeyCombo(keyCode: KeyCode.e, modifiers: [.control, .shift]))
-        #expect(decoded.action(for: KeyCombo(keyCode: KeyCode.e, modifiers: controlOption)) == nil)
+        #expect(decoded.action(for: KeyCombo(keyCode: KeyCode.e, modifiers: controlCommand)) == nil)
         #expect(decoded.shortcut(for: .maximize) == ShortcutConfiguration.defaultShortcuts[.maximize])
     }
 
-    /// The clipboard shortcut arrives as a default in a later version. Someone who has
-    /// already put ⌃⌥V on another action keeps it there, and no two actions share it.
-    @Test func aSavedControlOptionVKeepsItsActionWhenTheClipboardDefaultArrives() throws {
-        let json = #"{"bottomLeft":{"combo":{"keyCode":9,"modifiers":3}}}"#
+    /// The same for the clipboard history: someone who has already put ⌃⌘V on another
+    /// action keeps it there, and no two actions share it.
+    @Test func aSavedControlCommandVKeepsItsActionWhenTheClipboardDefaultArrives() throws {
+        let json = #"{"bottomLeft":{"combo":{"keyCode":9,"modifiers":9}}}"#
         let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
-        let controlOptionV = KeyCombo(keyCode: KeyCode.v, modifiers: controlOption)
-        #expect(decoded.shortcut(for: .bottomLeft) == controlOptionV)
+        let controlCommandV = KeyCombo(keyCode: KeyCode.v, modifiers: controlCommand)
+        #expect(decoded.shortcut(for: .bottomLeft) == controlCommandV)
         #expect(decoded.shortcut(for: .clipboardHistory) == nil)
-        #expect(decoded.action(for: controlOptionV) == .bottomLeft)
+        #expect(decoded.action(for: controlCommandV) == .bottomLeft)
     }
 
     @Test func theClipboardHistoryHasANameAndNeedsNoSecondDisplay() {
@@ -75,11 +77,13 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         #expect(!WindowAction.clipboardHistory.movesBetweenDisplays)
     }
 
-    /// Control-Shift-E was the picker's default for a short while. It is nobody's now.
-    @Test func controlShiftEIsNoDefault() {
+    /// Control-Shift-E was the picker's default for a short while, and Control-Option-E
+    /// after it. Both are nobody's now.
+    @Test func thePickersEarlierDefaultsAreNoDefault() {
         let configuration = ShortcutConfiguration()
         #expect(configuration.action(for: KeyCombo(keyCode: KeyCode.e, modifiers: [.control, .shift])) == nil)
-        #expect(configuration.action(for: KeyCombo(keyCode: KeyCode.e, modifiers: controlOption)) == .emojiAndSymbols)
+        #expect(configuration.action(for: KeyCombo(keyCode: KeyCode.e, modifiers: controlOption)) == nil)
+        #expect(configuration.action(for: KeyCombo(keyCode: KeyCode.e, modifiers: controlCommand)) == .emojiAndSymbols)
     }
 
     @Test func theEmojiPickerIsCalledWhatMacOSCallsIt() {
@@ -89,12 +93,12 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         #expect(!WindowAction.emojiAndSymbols.movesBetweenDisplays)
     }
 
-    /// The screenshots shortcut arrived as a default in a later version. Someone who had
-    /// already put ⌃⌥S on another action keeps it there.
-    @Test func aSavedControlOptionSKeepsItsActionWhenTheScreenshotsDefaultArrives() throws {
-        let json = #"{"topLeft":{"combo":{"keyCode":1,"modifiers":3}}}"#
+    /// And for the screenshots panel: someone who has already put ⌃⌘S on another action
+    /// keeps it there.
+    @Test func aSavedControlCommandSKeepsItsActionWhenTheScreenshotsDefaultArrives() throws {
+        let json = #"{"topLeft":{"combo":{"keyCode":1,"modifiers":9}}}"#
         let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
-        #expect(decoded.shortcut(for: .topLeft) == KeyCombo(keyCode: KeyCode.s, modifiers: controlOption))
+        #expect(decoded.shortcut(for: .topLeft) == KeyCombo(keyCode: KeyCode.s, modifiers: controlCommand))
         #expect(decoded.shortcut(for: .recentScreenshots) == nil)
     }
 
@@ -120,15 +124,54 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         #expect(Set(combos).count == combos.count)
     }
 
-    @Test func noDefaultUsesTheCommandKey() {
-        // ⌘↩ and ⇧⌘←/→ were the first defaults and took over keys apps rely on.
+    /// ⌘↩ and ⇧⌘←/→ were the first defaults and took over keys apps rely on. No default
+    /// is one of them, and none is a shortcut Cutter itself knows macOS or most apps to
+    /// use: the recorder would ask before accepting such a one.
+    @Test func noDefaultIsAShortcutThatIsAlreadyInCommonUse() {
         let configuration = ShortcutConfiguration()
         for combo in [commandReturn, commandShiftLeft, commandShiftRight] {
             #expect(configuration.action(for: combo) == nil)
         }
-        for (_, combo) in configuration.assignments {
-            #expect(!combo.modifiers.contains(.command))
+        // What the letter keys type on a US keyboard.
+        let letters: [UInt16: String] = [KeyCode.s: "s", KeyCode.e: "e", KeyCode.v: "v"]
+        for (action, combo) in configuration.assignments {
+            #expect(WellKnownShortcut.usualMeaning(of: combo, character: letters[combo.keyCode]) == nil, "\(action)")
         }
+        // Control and Command do have common uses on other keys, which are no default.
+        #expect(WellKnownShortcut.usualMeaning(of: KeyCombo(keyCode: 12, modifiers: controlCommand), character: "q") != nil)
+        #expect(WellKnownShortcut.usualMeaning(of: KeyCombo(keyCode: 3, modifiers: controlCommand), character: "f") != nil)
+    }
+
+    /// The defaults were Control and Option before they were Control and Command. Those
+    /// combinations are nobody's now, unless they were chosen.
+    @Test func theEarlierControlOptionDefaultsAreNoDefault() {
+        let configuration = ShortcutConfiguration()
+        for combo in ShortcutConfiguration.defaultShortcuts.values {
+            #expect(configuration.action(for: KeyCombo(keyCode: combo.keyCode, modifiers: controlOption)) == nil)
+        }
+    }
+
+    /// Only chosen shortcuts are stored. So a setup that never chose one has moved with
+    /// the defaults, and one that chose a Control-Option shortcut, also one that was a
+    /// default then, has kept exactly that.
+    @Test func chosenControlOptionShortcutsStayAndTheRestMovesWithTheDefaults() throws {
+        // Chosen while the defaults were Control and Option: ⌃⌥↩ for Maximize, recorded
+        // by hand, and ⌃⌥← given to Top Left, which took it from Left Half.
+        let json = #"{"maximize":{"combo":{"keyCode":36,"modifiers":3}},"topLeft":{"combo":{"keyCode":123,"modifiers":3}},"leftHalf":{}}"#
+        let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
+        #expect(decoded.shortcut(for: .maximize) == KeyCombo(keyCode: KeyCode.returnKey, modifiers: controlOption))
+        #expect(decoded.shortcut(for: .topLeft) == KeyCombo(keyCode: KeyCode.leftArrow, modifiers: controlOption))
+        // Left Half was left without a shortcut by that choice, and stays without.
+        #expect(decoded.shortcut(for: .leftHalf) == nil)
+        // What was never chosen has today's defaults.
+        #expect(decoded.shortcut(for: .rightHalf) == controlCommandRight)
+        #expect(decoded.shortcut(for: .previousDisplay) == controlCommandUp)
+        #expect(decoded.shortcut(for: .clipboardHistory) == KeyCombo(keyCode: KeyCode.v, modifiers: controlCommand))
+        // Today's default for Maximize is free: no action answers to it.
+        #expect(decoded.action(for: controlCommandReturn) == nil)
+
+        let combos = decoded.assignments.map(\.combo)
+        #expect(Set(combos).count == combos.count)
     }
 
     @Test func assigningAndClearing() {
@@ -140,22 +183,22 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
 
         configuration.setShortcut(nil, for: .maximize)
         #expect(configuration.shortcut(for: .maximize) == nil)
-        #expect(configuration.action(for: controlOptionReturn) == nil)
+        #expect(configuration.action(for: controlCommandReturn) == nil)
     }
 
     @Test func aShortcutMovesToTheActionItIsAssignedTo() {
         var configuration = ShortcutConfiguration()
-        let displaced = configuration.setShortcut(controlOptionReturn, for: .toggleFullScreen)
+        let displaced = configuration.setShortcut(controlCommandReturn, for: .toggleFullScreen)
         #expect(displaced == .maximize)
         #expect(configuration.shortcut(for: .maximize) == nil)
-        #expect(configuration.shortcut(for: .toggleFullScreen) == controlOptionReturn)
-        #expect(configuration.action(for: controlOptionReturn) == .toggleFullScreen)
+        #expect(configuration.shortcut(for: .toggleFullScreen) == controlCommandReturn)
+        #expect(configuration.action(for: controlCommandReturn) == .toggleFullScreen)
     }
 
     @Test func reassigningTheSameShortcutDisplacesNothing() {
         var configuration = ShortcutConfiguration()
-        #expect(configuration.setShortcut(controlOptionReturn, for: .maximize) == nil)
-        #expect(configuration.shortcut(for: .maximize) == controlOptionReturn)
+        #expect(configuration.setShortcut(controlCommandReturn, for: .maximize) == nil)
+        #expect(configuration.shortcut(for: .maximize) == controlCommandReturn)
     }
 
     @Test func resetRestoresDefaults() {
@@ -177,7 +220,7 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         #expect(decoded == configuration)
         #expect(decoded.shortcut(for: .maximize) == nil)
         #expect(decoded.shortcut(for: .toggleFullScreen) == commandOptionF)
-        #expect(decoded.shortcut(for: .leftHalf) == controlOptionLeft)
+        #expect(decoded.shortcut(for: .leftHalf) == controlCommandLeft)
     }
 
     @Test func ignoresActionsItDoesNotKnow() throws {
@@ -192,40 +235,40 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
     @Test func settingsSavedUnderTheOldDefaultsGetTheNewDefaults() throws {
         let nothingChanged = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data("{}".utf8))
         #expect(nothingChanged.isDefault)
-        #expect(nothingChanged.shortcut(for: .maximize) == controlOptionReturn)
+        #expect(nothingChanged.shortcut(for: .maximize) == controlCommandReturn)
 
         // Saved by a build whose defaults were ⌘↩, ⇧⌘←, ⇧⌘→: the user had removed
         // Right Half's shortcut and touched nothing else.
         let json = #"{"rightHalf":{}}"#
         let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
         #expect(decoded.shortcut(for: .rightHalf) == nil)
-        #expect(decoded.shortcut(for: .maximize) == controlOptionReturn)
-        #expect(decoded.shortcut(for: .leftHalf) == controlOptionLeft)
+        #expect(decoded.shortcut(for: .maximize) == controlCommandReturn)
+        #expect(decoded.shortcut(for: .leftHalf) == controlCommandLeft)
         #expect(decoded.action(for: commandReturn) == nil)
         #expect(decoded.action(for: commandShiftLeft) == nil)
     }
 
     @Test func aShortcutTheUserGaveToAnotherActionIsNotAlsoADefault() throws {
-        // The user had put ⌃⌥↑ on Top Left before "previous display" got it as a default.
-        let json = #"{"topLeft":{"combo":{"keyCode":126,"modifiers":3}}}"#
+        // The user had put ⌃⌘↑ on Top Left before it became the default of "previous display".
+        let json = #"{"topLeft":{"combo":{"keyCode":126,"modifiers":9}}}"#
         let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
-        #expect(decoded.shortcut(for: .topLeft) == controlOptionUp)
+        #expect(decoded.shortcut(for: .topLeft) == controlCommandUp)
         #expect(decoded.shortcut(for: .previousDisplay) == nil)
-        #expect(decoded.action(for: controlOptionUp) == .topLeft)
-        #expect(decoded.shortcut(for: .nextDisplay) == controlOptionDown)
+        #expect(decoded.action(for: controlCommandUp) == .topLeft)
+        #expect(decoded.shortcut(for: .nextDisplay) == controlCommandDown)
 
         let combos = decoded.assignments.map(\.combo)
         #expect(Set(combos).count == combos.count)
     }
 
-    /// ⌃⌥↑ and ⌃⌥↓ were the defaults of Top Half and Bottom Half before they became the
-    /// defaults for moving between displays.
+    /// The two arrows that are the defaults for moving between displays, chosen for the
+    /// halves: the halves keep them and the display moves have no shortcut.
     @Test func halvesTheUserSavedKeepTheirArrowsAndTheDisplayMovesStayUnassigned() throws {
         // The user had recorded both arrows for the halves themselves.
-        let json = #"{"topHalf":{"combo":{"keyCode":126,"modifiers":3}},"bottomHalf":{"combo":{"keyCode":125,"modifiers":3}}}"#
+        let json = #"{"topHalf":{"combo":{"keyCode":126,"modifiers":9}},"bottomHalf":{"combo":{"keyCode":125,"modifiers":9}}}"#
         let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
-        #expect(decoded.shortcut(for: .topHalf) == controlOptionUp)
-        #expect(decoded.shortcut(for: .bottomHalf) == controlOptionDown)
+        #expect(decoded.shortcut(for: .topHalf) == controlCommandUp)
+        #expect(decoded.shortcut(for: .bottomHalf) == controlCommandDown)
         #expect(decoded.shortcut(for: .previousDisplay) == nil)
         #expect(decoded.shortcut(for: .nextDisplay) == nil)
 
@@ -233,29 +276,29 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         #expect(Set(combos).count == combos.count)
     }
 
-    @Test func halvesLeftOnTheirOldDefaultsGiveTheArrowsToTheDisplayMoves() throws {
-        // Nothing saved for the halves: they had the arrows only as defaults.
+    @Test func halvesWithNothingChosenLeaveTheArrowsToTheDisplayMoves() throws {
+        // Nothing saved for the halves, which have no default.
         let json = #"{"maximize":{"combo":{"keyCode":3,"modifiers":10}}}"#
         let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
         #expect(decoded.shortcut(for: .maximize) == commandOptionF)
         #expect(decoded.shortcut(for: .topHalf) == nil)
         #expect(decoded.shortcut(for: .bottomHalf) == nil)
-        #expect(decoded.shortcut(for: .previousDisplay) == controlOptionUp)
-        #expect(decoded.shortcut(for: .nextDisplay) == controlOptionDown)
+        #expect(decoded.shortcut(for: .previousDisplay) == controlCommandUp)
+        #expect(decoded.shortcut(for: .nextDisplay) == controlCommandDown)
     }
 
     @Test func aHalfTheUserClearedStaysCleared() throws {
         let json = #"{"topHalf":{}}"#
         let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
         #expect(decoded.shortcut(for: .topHalf) == nil)
-        #expect(decoded.shortcut(for: .previousDisplay) == controlOptionUp)
+        #expect(decoded.shortcut(for: .previousDisplay) == controlCommandUp)
     }
 
     @Test func recordingADefaultForAnotherActionMovesIt() {
         var configuration = ShortcutConfiguration()
-        let displaced = configuration.setShortcut(controlOptionUp, for: .topHalf)
+        let displaced = configuration.setShortcut(controlCommandUp, for: .topHalf)
         #expect(displaced == .previousDisplay)
-        #expect(configuration.shortcut(for: .topHalf) == controlOptionUp)
+        #expect(configuration.shortcut(for: .topHalf) == controlCommandUp)
         #expect(configuration.shortcut(for: .previousDisplay) == nil)
 
         let combos = configuration.assignments.map(\.combo)
@@ -294,12 +337,13 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         let all: KeyCombo.Modifiers = [.command, .shift, .option, .control]
         #expect(all.symbols == "⌃⌥⇧⌘")
         #expect(KeyCombo.Modifiers([.command, .shift]).symbols == "⇧⌘")
+        #expect(controlCommand.symbols == "⌃⌘")
         #expect(controlOption.symbols == "⌃⌥")
         #expect(KeyCombo.Modifiers().symbols == "")
     }
 
     @Test func globalShortcutsNeedARealModifier() {
-        #expect(controlOptionReturn.isValidGlobalShortcut)
+        #expect(controlCommandReturn.isValidGlobalShortcut)
         #expect(commandReturn.isValidGlobalShortcut)
         #expect(!KeyCombo(keyCode: KeyCode.returnKey, modifiers: []).isValidGlobalShortcut)
         #expect(!KeyCombo(keyCode: KeyCode.leftArrow, modifiers: [.shift]).isValidGlobalShortcut)

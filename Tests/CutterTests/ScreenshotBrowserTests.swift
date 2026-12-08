@@ -410,7 +410,9 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
         #expect(command(KeyCode.space, " ") == nil)
         #expect(command(KeyCode.tab, "\t") == nil)
         #expect(command(KeyCode.returnKey, "\r", [.option]) == nil)
-        // The panel's own shortcut, ⌃⌥S, must reach the global shortcut and close it.
+        // The panel's own shortcut, ⌃⌘S, must reach the global shortcut and close it. So
+        // must ⌃⌥S, which it was before and which someone may have chosen.
+        #expect(command(KeyCode.s, "s", [.control, .command]) == nil)
         #expect(command(KeyCode.s, "s", [.control, .option]) == nil)
     }
 }

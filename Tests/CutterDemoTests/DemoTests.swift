@@ -19,7 +19,7 @@ import CutterCore
 
     @Test func showsTheKeysAsSettingsDoes() {
         let labels = script.steps.map { SceneRenderer.keyLabels(for: $0.shortcut) }
-        #expect(labels == [["⌃", "⌥", "←"], ["⌃", "⌥", "→"], ["⌃", "⌥", "↩"], ["⌃", "⌥", "↑"], ["⌃", "⌥", "↓"]])
+        #expect(labels == [["⌃", "⌘", "←"], ["⌃", "⌘", "→"], ["⌃", "⌘", "↩"], ["⌃", "⌘", "↑"], ["⌃", "⌘", "↓"]])
     }
 
     @Test func everyStepStartsWhereTheOneBeforeEnded() {
@@ -68,7 +68,7 @@ import CutterCore
         var configuration = ShortcutConfiguration()
         configuration.setShortcut(KeyCombo(keyCode: KeyCode.upArrow, modifiers: [.command, .shift]), for: .maximize)
         let changed = DemoScript(configuration: configuration)
-        // ⌃⌥↑ is free again, so "previous display" keeps its default; maximize shows ⇧⌘↑.
+        // ⌃⌘↑ is free again, so "previous display" keeps its default; maximize shows ⇧⌘↑.
         let maximize = changed.steps.first { $0.action == .maximize }
         #expect(maximize.map { SceneRenderer.keyLabels(for: $0.shortcut) } == ["⇧", "⌘", "↑"])
     }

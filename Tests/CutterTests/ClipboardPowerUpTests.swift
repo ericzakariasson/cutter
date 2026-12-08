@@ -432,6 +432,10 @@ private final class Desk {
         #expect(command(48, "\t") == nil)
         #expect(command(123, "\u{F702}") == nil)
         #expect(command(11, "b", [.command]) == nil)
+        // The panel's own shortcut, ⌃⌘V, is not typing and not the panel's: it must
+        // reach the global shortcut, which closes the panel.
+        #expect(command(9, "v", [.control, .command]) == nil)
+        #expect(command(9, "v", [.control, .option]) == nil)
         #expect(command(0, "\u{01}", [.control]) == nil)
         #expect(command(0, "") == nil)
         #expect(ClipboardPanelModel.isPrintable("é"))

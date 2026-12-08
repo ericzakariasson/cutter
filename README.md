@@ -2,40 +2,40 @@
 
 A macOS menu bar app that moves and resizes the focused window with global keyboard shortcuts. Other shortcuts show your most recent screenshots, open the emoji picker, and bring up what you copied lately.
 
-![Animation of Cutter's default shortcuts. On two displays, one above the other, a window takes the left half of the lower display with ⌃⌥←, the right half with ⌃⌥→ and the whole visible area with ⌃⌥↩, then moves to the display above with ⌃⌥↑ and back down with ⌃⌥↓.](docs/demo.gif)
+![Animation of Cutter's default shortcuts. On two displays, one above the other, a window takes the left half of the lower display with ⌃⌘←, the right half with ⌃⌘→ and the whole visible area with ⌃⌘↩, then moves to the display above with ⌃⌘↑ and back down with ⌃⌘↓.](docs/demo.gif)
 
 The animation is drawn by `./scripts/make-demo.sh` from the app's own placement code and default shortcuts.
 
 | Action | Default shortcut |
 | --- | --- |
-| Maximize (fills the screen below the menu bar and above the Dock; not native full screen) | ⌃⌥↩ |
-| Left Half | ⌃⌥← |
-| Right Half | ⌃⌥→ |
-| Move to Previous Display | ⌃⌥↑ |
-| Move to Next Display | ⌃⌥↓ |
+| Maximize (fills the screen below the menu bar and above the Dock; not native full screen) | ⌃⌘↩ |
+| Left Half | ⌃⌘← |
+| Right Half | ⌃⌘→ |
+| Move to Previous Display | ⌃⌘↑ |
+| Move to Next Display | ⌃⌘↓ |
 | Top Half, Bottom Half | none |
 | Top Left, Top Right, Bottom Left, Bottom Right | none |
 | Toggle Full Screen (native) | none |
-| Show Recent Screenshots | ⌃⌥S |
-| Show Emoji & Symbols (the macOS emoji picker, in the app you are typing in) | ⌃⌥E |
-| Show Clipboard History (what you copied lately, to paste again) | ⌃⌥V |
+| Show Recent Screenshots | ⌃⌘S |
+| Show Emoji & Symbols (the macOS emoji picker, in the app you are typing in) | ⌃⌘E |
+| Show Clipboard History (what you copied lately, to paste again) | ⌃⌘V |
 
 Every shortcut can be changed or removed in the settings window. With several displays, a placement applies to the display the window is on.
 
 Cutter is set not to animate. Its two panels, the Markup picture window and the Settings window are told to appear and close without the system's fade or scale. The selection is moved, and the list scrolled to it, without easing. Animation is switched off for changes inside the panels and Settings, and there is no spinner. This is what the code asks for; it has not been checked frame by frame on a screen. What macOS animates itself is left alone: its menus, the Markup editor, the emoji picker, the About panel, the system's own controls in Settings, system prompts such as the one for Accessibility, and the glass the panels are made of.
 
-macOS draws the shortcut glyphs in Cutter's menu, and on macOS 26 it draws arrow keys as filled triangles, so the menu shows ⌃⌥◀ where Settings shows ⌃⌥←.
+macOS draws the shortcut glyphs in Cutter's menu, and on macOS 26 it draws arrow keys as filled triangles, so the menu shows ⌃⌘◀ where Settings shows ⌃⌘←.
 
 ## Moving between displays
 
 Move to Previous Display and Move to Next Display send the focused window to another display. Pressing one repeatedly cycles through all displays and wraps around at the ends; with one display they do nothing.
 
-- **Order.** The displays are ordered as they are arranged in System Settings > Displays: rows from top to bottom, and left to right within a row. With one display above another, ⌃⌥↑ goes to the upper one and ⌃⌥↓ to the lower one. With displays side by side, ⌃⌥↑ goes left and ⌃⌥↓ goes right. With two displays, either shortcut swaps.
+- **Order.** The displays are ordered as they are arranged in System Settings > Displays: rows from top to bottom, and left to right within a row. With one display above another, ⌃⌘↑ goes to the upper one and ⌃⌘↓ to the lower one. With displays side by side, ⌃⌘↑ goes left and ⌃⌘↓ goes right. With two displays, either shortcut swaps.
 - **Size and position.** The window keeps its place within the visible area: a maximized window stays maximized, a left half stays a left half, and any other window covers the same fraction of the new display at the same relative position, so it grows or shrinks with the display. It always ends up fully inside the visible area.
 
 ## Recent screenshots
 
-⌃⌥S, or Show Recent Screenshots in the menu, opens a panel with your newest screenshots and screen recordings as thumbnails, newest first. The same shortcut closes it again, as do Escape and a click anywhere else.
+⌃⌘S, or Show Recent Screenshots in the menu, opens a panel with your newest screenshots and screen recordings as thumbnails, newest first. The same shortcut closes it again, as do Escape and a click anywhere else.
 
 | In the panel | Keyboard | Mouse |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ The panel has the keyboard while it is open and gives it back when it closes. It
 
 ## Emoji picker
 
-⌃⌥E, or Show Emoji & Symbols in the menu, opens the macOS emoji picker in the app in front. What you pick is typed where your insertion point is in that app, as if you had chosen Edit > Emoji & Symbols there.
+⌃⌘E, or Show Emoji & Symbols in the menu, opens the macOS emoji picker in the app in front. What you pick is typed where your insertion point is in that app, as if you had chosen Edit > Emoji & Symbols there.
 
 - **How it opens.** Cutter presses the app's own Emoji & Symbols menu item, which it finds by the mark macOS puts on that item in every app. It does not depend on the keys macOS has given the picker on your Mac (⌃⌘Space on some, the Globe key and E on others) or on the language of the menus.
 - **Apps without that menu item.** A few apps have none. There Cutter asks macOS for the picker the way the Input menu's Show Emoji & Symbols does. It may come up as the larger Character Viewer window instead of the small picker at the insertion point.
@@ -72,7 +72,7 @@ The panel has the keyboard while it is open and gives it back when it closes. It
 
 ## Clipboard history
 
-While Cutter runs it remembers what you copy. ⌃⌥V, or Show Clipboard History in the menu, opens a panel with those copies: the ones you pinned first, then the rest, newest first. Pick one and it is pasted into the app you were typing in. Type, and the list narrows to what holds what you typed.
+While Cutter runs it remembers what you copy. ⌃⌘V, or Show Clipboard History in the menu, opens a panel with those copies: the ones you pinned first, then the rest, newest first. Pick one and it is pasted into the app you were typing in. Type, and the list narrows to what holds what you typed.
 
 | In the panel | Keyboard | Mouse |
 | --- | --- | --- |
@@ -87,7 +87,7 @@ While Cutter runs it remembers what you copy. ⌃⌥V, or Show Clipboard History
 | Put it on the clipboard without pasting | ⌘C | Right-click > Copy |
 | Take it out of the history | ⌫, or ⌘⌫ | The Remove button, or right-click > Remove |
 | Forget everything that is not pinned | ⇧⌘⌫ | The Clear button |
-| Close | Esc, or ⌃⌥V again | Click anywhere else |
+| Close | Esc, or ⌃⌘V again | Click anywhere else |
 
 - **What the panel shows.** The filter line, the list, and the buttons at the bottom with the number of entries. It has no title, and the keys in the table above are not written on it apart from those on the buttons. While entries are listed and macOS is not letting Cutter read the clipboard, a line under the filter says that Cutter is not recording.
 - **Typing filters.** There is no field to click into: what you type while the panel is open shows in the line at the top of the panel and narrows the list at once. It is taken as words, and an entry is listed when every word is somewhere in it, in any order, whatever the case or the accents. Searched are the whole text of a text entry (not only the line its row shows), a link's address and its name, the names of copied files, and the name of the app the copy came from. A picture is found by its app only. The first match is selected, and the arrows, Home and End move through the matches.
@@ -99,7 +99,7 @@ While Cutter runs it remembers what you copy. ⌃⌥V, or Show Clipboard History
 - **Numbers.** The first nine rows of the list as it stands, filtered or not, are pasted by ⌘1 to ⌘9, counted from the top. The rows do not show their numbers. The keys are the digit keys by their place on the keyboard, also on layouts where a digit needs Shift.
 - **Preview.** Space shows the selected entry in full in place of the list, with no animation asked for: the whole of a text, in a typeface with characters of one width when it reads as code; a picture as large as the panel allows; every file of a copy of files with its path; a link's name and address; a colour as a large swatch. ↑ and ↓ show the next entry, Page Up and Page Down scroll a long text, ↩ pastes what is shown, and Space or Esc goes back to the list. Of a text longer than a megabyte the first megabyte is shown, with a line saying so. Whether text reads as code is a guess from how its lines begin and end. ⌘A in the preview of a text shows all of the text as selected; ⌘C then copies the entry, as ⌘C does without. The entry is what is shown, with its formatting, except in two cases: of a text over a megabyte only the first megabyte is shown, and a link copied by its name is shown with its address added below. The text in the preview cannot be selected in part, and in the preview of a picture, of files or of a colour ⌘A does nothing.
 - **Pins.** ⌘P pins the selected entry: it moves above the entries that are not pinned, below the entries pinned before it, and shows a pin. Pinned entries keep their order, also when one is pasted or copied again, so the number a pin is pasted by stays the same. Clearing the history leaves them; removing one with ⌫ takes it out like any entry, and ⌘P again lets go of it, which puts it back among the others by its date. Pins are in memory like the rest and are gone when Cutter quits. Pinned entries count toward the history's limits, and an entry that would take the pinned ones past those limits is not pinned.
-- **The panel opens on the first row below the pins,** which is the newest copy, so that ⌃⌥V and ↩ pastes what you copied last whether or not anything is pinned. The pins are above it, an arrow or a ⌘ digit away. One exception: when what you copied last is something that is pinned, the pin keeps its place and the panel still opens below the pins, on the copy before.
+- **The panel opens on the first row below the pins,** which is the newest copy, so that ⌃⌘V and ↩ pastes what you copied last whether or not anything is pinned. The pins are above it, an arrow or a ⌘ digit away. One exception: when what you copied last is something that is pinned, the pin keeps its place and the panel still opens below the pins, on the copy before.
 
 The panel looks and behaves like the screenshots panel. It has the keyboard while it is open and gives it back when it closes, and it closes whenever your attention goes elsewhere.
 
@@ -135,12 +135,12 @@ Nothing is fetched to describe a copy. Titles come from the copy itself, icons f
 
 ## Shortcuts and other apps
 
-A shortcut belongs to Cutter while Cutter runs: the frontmost app no longer receives it. Control+Option with Return or an arrow is free in macOS and in most apps, with two exceptions worth knowing:
+A shortcut belongs to Cutter while Cutter runs: the frontmost app no longer receives it. The defaults are held with Control and Command. With Return, an arrow, S, E or V, that is no shortcut of macOS itself, and none that Cutter's own list of shortcuts in common use knows. Worth knowing all the same:
 
-- VoiceOver uses Control+Option as its modifier, and Control+Option+arrows move its cursor. If you use VoiceOver, pick other shortcuts.
-- Rectangle and Magnet use the same combinations by default. Run only one of them with these shortcuts.
+- macOS uses Control+Command with other keys: ⌃⌘Q locks the screen, ⌃⌘F toggles full screen, and ⌃⌘Space opens the emoji picker on many Macs. Cutter's defaults leave those alone.
+- Some apps have a use of their own for one of the defaults. Finder opens the enclosing folder in a new window with ⌃⌘↑, and Xcode goes back and forward with ⌃⌘← and ⌃⌘→, for example. Such an app no longer receives the key while Cutter runs; give the action other keys in Settings if that is in your way.
 
-⌃⌥S, ⌃⌥E and ⌃⌥V are letter keys, and some apps have a use of their own for one of them. Such an app no longer receives it while Cutter runs; give the action other keys in Settings if that is in your way.
+The defaults were Control and Option before. That is VoiceOver's modifier and what Rectangle and Magnet use by default, which Control and Command stays clear of. If you never chose a shortcut of your own, yours have moved with the defaults; a shortcut you chose in Settings is as you chose it, also if it is one of the earlier defaults.
 
 macOS does not tell an app that another app has registered the same shortcut, so Cutter cannot warn about such a clash. If a shortcut does nothing or does the wrong thing, look for another app using it.
 

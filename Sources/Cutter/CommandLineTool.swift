@@ -106,7 +106,8 @@ enum CommandLineTool {
             try snapshot(window, to: "\(directory)/settings-well-known-shortcut.png")
             model.recorder.cancel()
 
-            model.setShortcut(KeyCombo(keyCode: KeyCode.returnKey, modifiers: [.control, .option]), for: .toggleFullScreen)
+            // Maximize's default, given to another action: Settings then says who lost it.
+            model.setShortcut(KeyCombo(keyCode: KeyCode.returnKey, modifiers: ShortcutConfiguration.defaultModifiers), for: .toggleFullScreen)
             try snapshot(window, to: "\(directory)/settings-access-allowed.png")
         } catch {
             print("Failed: \(error.localizedDescription)")
