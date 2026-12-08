@@ -37,13 +37,31 @@ public struct ClipboardEntry: Identifiable, Equatable, Codable, Sendable {
     /// the app that said so itself, or the app in front when the copy was seen. It is
     /// for showing where an entry came from, and is no part of what the entry holds.
     public var source: String?
+    /// Kept at the head of the history, and kept when the history is cleared.
+    public var isPinned: Bool
 
-    public init(id: UUID = UUID(), date: Date, kind: Kind, items: [[Representation]], source: String? = nil) {
+    public init(
+        id: UUID = UUID(), date: Date, kind: Kind, items: [[Representation]], source: String? = nil, isPinned: Bool = false
+    ) {
         self.id = id
         self.date = date
         self.kind = kind
         self.items = items
         self.source = source
+        self.isPinned = isPinned
+    }
+
+    /// An entry encoded without saying whether it is pinned reads as not pinned.
+    /// Nothing writes entries anywhere today; this only keeps the encoded form open
+    /// to entries that leave the field out.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        date = try values.decode(Date.self, forKey: .date)
+        kind = try values.decode(Kind.self, forKey: .kind)
+        items = try values.decode([[Representation]].self, forKey: .items)
+        source = try values.decodeIfPresent(String.self, forKey: .source)
+        isPinned = try values.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
     }
 
     public var byteCount: Int {
@@ -63,6 +81,28 @@ public struct ClipboardEntry: Identifiable, Equatable, Codable, Sendable {
         return texts.isEmpty ? nil : texts.joined(separator: "\n")
     }
 
+    /// The entry as text and nothing else, for pasting without its formatting: the
+    /// text of a text entry, and the paths of copied files, one to a line. A picture
+    /// has none.
+    public var plainText: String? {
+        switch kind {
+        case .text: return text
+        case .files:
+            let paths = fileURLs.map(\.path)
+            return paths.isEmpty ? nil : paths.joined(separator: "\n")
+        case .image: return nil
+        }
+    }
+
+    /// The same entry holding only that text.
+    public var asPlainText: ClipboardEntry? {
+        guard let plainText, !plainText.isEmpty else {
+            return nil
+        }
+        let item = [Representation(type: ClipboardRules.plainText, data: Data(plainText.utf8))]
+        return ClipboardEntry(id: id, date: date, kind: .text, items: [item], source: source, isPinned: isPinned)
+    }
+
     /// The files of a files entry.
     public var fileURLs: [URL] {
         items.compactMap { item in
@@ -76,7 +116,36 @@ public struct ClipboardEntry: Identifiable, Equatable, Codable, Sendable {
         }
     }
 
-    /// The picture of an image entry, in the format it is kept in.
+    /// The first of the entry's text, for showing a long text without reading all of
+    /// it: up to `maxBytes` of it, and whether that is the whole.
+    public func textPrefix(maxBytes: Int) -> (text: String, isWhole: Bool) {
+        var bytes = Data()
+        var isWhole = true
+        for item in items {
+            guard let data = item.first(where: { $0.type == ClipboardRules.plainText })?.data else {
+                continue
+            }
+            if !bytes.isEmpty {
+                bytes.append(0x0A)
+            }
+            let room = maxBytes - bytes.count
+            if data.count > room {
+                bytes.append(data.prefix(max(room, 0)))
+                isWhole = false
+                break
+            }
+            bytes.append(data)
+        }
+        var text = String(decoding: bytes, as: UTF8.self)
+        // A character cut in two at the end reads as the replacement mark.
+        if !isWhole, text.unicodeScalars.last == "\u{FFFD}" {
+            text.unicodeScalars.removeLast()
+        }
+        return (text, isWhole)
+    }
+
+    /// The picture of an image entry, in the format it is kept in. A copied file can
+    /// carry one too.
     public var image: Representation? {
         items.lazy.compactMap { item in item.first { ClipboardRules.imageTypes.contains($0.type) } }.first
     }
@@ -106,11 +175,13 @@ public struct ClipboardEntry: Identifiable, Equatable, Codable, Sendable {
     }
 }
 
-/// What was copied while Cutter ran, newest first.
+/// What was copied while Cutter ran: the pinned entries first, in the order they were
+/// pinned, then the others, newest first.
 ///
-/// A copy of something already in the history moves that entry to the top. The history
-/// has a limit on entries and one on memory, and gives up its oldest entries to stay
-/// within them.
+/// A copy of something already in the history moves that entry to the top of the
+/// others; a pinned entry stays where it is. The history has a limit on entries and one
+/// on memory, and gives up its oldest entries that are not pinned to stay within them.
+/// Pinned entries are never given up, and the newest copy is always kept.
 public struct ClipboardHistory: Equatable, Codable, Sendable {
     public struct Limits: Equatable, Codable, Sendable {
         public var entries: Int
@@ -131,6 +202,14 @@ public struct ClipboardHistory: Equatable, Codable, Sendable {
         case tooLarge
     }
 
+    public enum PinResult: Equatable, Sendable {
+        case pinned
+        case unpinned
+        /// The pinned entries would be past the history's limits.
+        case tooMany
+        case notFound
+    }
+
     public private(set) var entries: [ClipboardEntry] = []
     public var limits: Limits
 
@@ -142,6 +221,11 @@ public struct ClipboardHistory: Equatable, Codable, Sendable {
         entries.reduce(0) { $0 + $1.byteCount }
     }
 
+    /// How many entries are pinned. They are the first so many.
+    public var pinnedCount: Int {
+        entries.firstIndex { !$0.isPinned } ?? entries.count
+    }
+
     @discardableResult
     public mutating func add(_ entry: ClipboardEntry) -> AddResult {
         guard entry.byteCount <= limits.bytesPerEntry else {
@@ -149,35 +233,68 @@ public struct ClipboardHistory: Equatable, Codable, Sendable {
         }
         if let index = entries.firstIndex(where: { $0.hasSameContent(as: entry) }) {
             // The same thing copied again: the entry it already has comes to the top.
-            var known = entries.remove(at: index)
-            known.date = entry.date
-            known.source = entry.source ?? known.source
-            entries.insert(known, at: 0)
+            entries[index].source = entry.source ?? entries[index].source
+            moveToTop(id: entries[index].id, date: entry.date)
             return .movedToTop
         }
-        entries.insert(entry, at: 0)
-        while entries.count > 1, entries.count > limits.entries || byteCount > limits.bytesInAll {
+        var entry = entry
+        entry.isPinned = false
+        entries.insert(entry, at: pinnedCount)
+        // The oldest that are not pinned go first. The one just added stays.
+        while entries.count - pinnedCount > 1, entries.count > limits.entries || byteCount > limits.bytesInAll {
             entries.removeLast()
         }
         return .added
     }
 
-    /// An entry was used again, pasted from the history for one.
+    /// An entry was used again, pasted from the history for one. Among the entries that
+    /// are not pinned it comes to the top; a pinned entry keeps its place.
     public mutating func moveToTop(id: ClipboardEntry.ID, date: Date) {
         guard let index = entries.firstIndex(where: { $0.id == id }) else {
             return
         }
-        var entry = entries.remove(at: index)
-        entry.date = date
-        entries.insert(entry, at: 0)
+        entries[index].date = date
+        guard !entries[index].isPinned else {
+            return
+        }
+        let entry = entries.remove(at: index)
+        entries.insert(entry, at: pinnedCount)
+    }
+
+    /// Pins an entry, or lets go of a pinned one. A newly pinned entry goes below the
+    /// entries already pinned, so that their places do not change. One that is let go
+    /// goes back among the others where its date puts it.
+    @discardableResult
+    public mutating func togglePin(id: ClipboardEntry.ID) -> PinResult {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else {
+            return .notFound
+        }
+        var entry = entries[index]
+        if entry.isPinned {
+            entries.remove(at: index)
+            entry.isPinned = false
+            let place = entries[pinnedCount...].firstIndex { $0.date <= entry.date } ?? entries.count
+            entries.insert(entry, at: place)
+            return .unpinned
+        }
+        let pinned = entries[..<pinnedCount]
+        let bytes = pinned.reduce(0) { $0 + $1.byteCount } + entry.byteCount
+        guard pinned.count + 1 <= limits.entries, bytes <= limits.bytesInAll else {
+            return .tooMany
+        }
+        entries.remove(at: index)
+        entry.isPinned = true
+        entries.insert(entry, at: pinnedCount)
+        return .pinned
     }
 
     public mutating func remove(id: ClipboardEntry.ID) {
         entries.removeAll { $0.id == id }
     }
 
+    /// Forgets everything that is not pinned.
     public mutating func clear() {
-        entries.removeAll()
+        entries.removeAll { !$0.isPinned }
     }
 }
 
@@ -233,6 +350,16 @@ public enum ClipboardRules {
         return [Mark.concealed, .transient, .autoGenerated].first(where: found.contains)
     }
 
+    /// Text that says nothing: empty, or only spaces, line breaks and the mark that
+    /// stands in for a picture inside text (U+FFFC).
+    public static func isBlank(_ text: String) -> Bool {
+        text.unicodeScalars.allSatisfy { blankMarks.contains($0) || $0.properties.isWhitespace }
+    }
+
+    /// The stand-in for a picture inside text, and the two characters that have no
+    /// width at all.
+    private static let blankMarks: Set<Unicode.Scalar> = ["\u{FFFC}", "\u{200B}", "\u{FEFF}"]
+
     /// What to keep of a copy whose items offer these formats: the kind of entry it
     /// makes and, for each item in the same order, the formats to read of it (none for
     /// an item that is left out). Nil when there is nothing in it that Cutter keeps.
@@ -240,20 +367,44 @@ public enum ClipboardRules {
     /// Files come before text and text before pictures: a copied file also offers its
     /// name as text, and copied text sometimes a picture of itself.
     ///
+    /// - A single copied file that comes with a picture may keep the picture beside the
+    ///   reference to the file. That is how a picture file is put on the clipboard to
+    ///   paste as a picture where pictures go and as a file in Finder, and the entry
+    ///   put back then pastes the same two ways. Whoever reads the copy keeps the
+    ///   picture only when the file is a picture file.
+    /// - `textIsBlank` says that the text offered says nothing. A picture offered
+    ///   with such text is kept as the picture it is.
+    ///
     /// Only the formats named here are ever read. Formats private to one app are left
     /// where they are: reading them makes the app they came from produce each one.
-    public static func plan(for items: [[String]]) -> (kind: ClipboardEntry.Kind, types: [[String]])? {
-        if items.contains(where: { $0.contains(fileURL) }) {
-            return (.files, items.map { $0.contains(fileURL) ? [fileURL] : [] })
+    public static func plan(for items: [[String]], textIsBlank: Bool = false) -> (kind: ClipboardEntry.Kind, types: [[String]])? {
+        let files = items.filter { $0.contains(fileURL) }
+        if !files.isEmpty {
+            return (.files, items.map { offered in
+                guard offered.contains(fileURL) else {
+                    return []
+                }
+                let picture = files.count == 1 ? imageTypes.first(where: offered.contains) : nil
+                return [fileURL] + (picture.map { [$0] } ?? [])
+            })
         }
-        if items.contains(where: { $0.contains(plainText) }) {
+        let hasPicture = items.contains { offered in imageTypes.contains(where: offered.contains) }
+        if items.contains(where: { $0.contains(plainText) }), !(textIsBlank && hasPicture) {
             return (.text, items.map { offered in
                 offered.contains(plainText) ? [plainText] + richTextTypes.filter(offered.contains) : []
             })
         }
-        if items.contains(where: { offered in imageTypes.contains(where: offered.contains) }) {
+        if hasPicture {
             return (.image, items.map { offered in imageTypes.first(where: offered.contains).map { [$0] } ?? [] })
         }
         return nil
+    }
+
+    /// Whether a copy offers both text and a picture and no file, which is when the
+    /// text has to be looked at before it is known what to keep.
+    public static func offersTextAndPicture(_ items: [[String]]) -> Bool {
+        !items.contains { $0.contains(fileURL) }
+            && items.contains { $0.contains(plainText) }
+            && items.contains { offered in imageTypes.contains(where: offered.contains) }
     }
 }

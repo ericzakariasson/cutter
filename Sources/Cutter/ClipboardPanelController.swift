@@ -21,8 +21,8 @@ final class ClipboardPanelController: KeyboardPanelController {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private let thumbnails = ClipboardThumbnails()
-    private let details = ClipboardRowDetails()
+    let thumbnails = ClipboardThumbnails()
+    private let scroller = ClipboardPreviewScroller()
     private let opened = OpenedAt()
 
     init(recorder: ClipboardRecorder, paster: ClipboardPaster = ClipboardPaster()) {
@@ -34,6 +34,15 @@ final class ClipboardPanelController: KeyboardPanelController {
         }
         model.environment.pasteIntoFrontApp = { [weak self] in
             self?.pasteWhenTheKeyboardIsBack()
+        }
+        model.environment.scrollPreview = { [scroller] pages in
+            scroller.scroll(pages: pages)
+        }
+        // An entry that leaves the history, removed, cleared or given up for a newer
+        // copy, takes its small picture with it at once. What its row said goes in the
+        // same moment: the model keeps that in step with the history.
+        recorder.onForgotten = { [thumbnails] ids in
+            thumbnails.forget(ids)
         }
     }
 
@@ -51,12 +60,17 @@ final class ClipboardPanelController: KeyboardPanelController {
         }
     }
 
+    /// What was typed and what was previewed do not outlast the panel.
+    override func sessionDidEnd() {
+        model.panelClosed()
+    }
+
     override func makeContent() -> (view: NSView, size: CGSize) {
-        (NSHostingView(rootView: ClipboardPanelContent(model: model, thumbnails: thumbnails, details: details, opened: opened)), ClipboardHistoryView.size)
+        (NSHostingView(rootView: ClipboardPanelContent(model: model, thumbnails: thumbnails, scroller: scroller, opened: opened)), ClipboardHistoryView.size)
     }
 
     override func handleKey(_ event: NSEvent) -> Bool {
-        guard let command = ClipboardPanelModel.command(for: event) else {
+        guard let command = model.command(for: event) else {
             return false
         }
         model.perform(command)
@@ -72,10 +86,10 @@ final class OpenedAt: ObservableObject {
 private struct ClipboardPanelContent: View {
     @ObservedObject var model: ClipboardPanelModel
     let thumbnails: ClipboardThumbnails
-    let details: ClipboardRowDetails
+    let scroller: ClipboardPreviewScroller
     @ObservedObject var opened: OpenedAt
 
     var body: some View {
-        ClipboardHistoryView(model: model, thumbnails: thumbnails, details: details, now: opened.date)
+        ClipboardHistoryView(model: model, thumbnails: thumbnails, scroller: scroller, now: opened.date)
     }
 }
