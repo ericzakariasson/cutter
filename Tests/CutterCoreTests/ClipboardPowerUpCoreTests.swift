@@ -156,13 +156,14 @@ private func picture(bytes: Int = 4) -> ClipboardEntry {
         #expect(small.togglePin(id: UUID()) == .notFound)
     }
 
-    @Test func whetherAnEntryIsPinnedIsEncodedAndOlderEntriesReadAsNotPinned() throws {
+    @Test func whetherAnEntryIsPinnedIsEncodedAndAnEntryWithoutTheFieldReadsAsNotPinned() throws {
         var history = history(["one", "two"])
         history.togglePin(id: id("one", in: history))
         let data = try JSONEncoder().encode(history)
         #expect(try JSONDecoder().decode(ClipboardHistory.self, from: data) == history)
 
-        // An entry written before there were pins.
+        // An entry encoded without the field. Nothing writes entries anywhere; this
+        // is the encoded form staying open to it.
         let entry = text("made-up")
         var object = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(entry)) as? [String: Any])
         object["isPinned"] = nil

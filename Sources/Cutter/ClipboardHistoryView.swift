@@ -12,7 +12,8 @@ final class ClipboardThumbnails {
     /// Entries let go of while a picture was being made somewhere. A picture that
     /// arrives for one of them is not kept.
     private var forgotten: Set<ClipboardEntry.ID> = []
-    private var beingMade = 0
+    /// The entries a picture is being made for right now, and how many times over.
+    private var beingMade: [ClipboardEntry.ID: Int] = [:]
 
     /// Longest side in pixels: twice the row's picture, for Retina screens.
     static let pixelSize = 2 * Int(ClipboardHistoryView.pictureSize)
@@ -30,23 +31,24 @@ final class ClipboardThumbnails {
         return pictures[entry.id]
     }
 
-    /// Scales the entry's picture down. Safe to call from any thread.
-    func load(_ entry: ClipboardEntry) -> NSImage? {
+    /// Scales the entry's picture down. Safe to call from any thread. `make` is the
+    /// scaling itself, which tests replace to say what happens while it runs.
+    func load(_ entry: ClipboardEntry, make: (Data) -> NSImage? = ClipboardThumbnails.thumbnail(of:)) -> NSImage? {
         lock.lock()
         if let image = pictures[entry.id] {
             lock.unlock()
             return image
         }
-        beingMade += 1
+        beingMade[entry.id, default: 0] += 1
         lock.unlock()
 
-        let image = entry.image.flatMap { Self.thumbnail(of: $0.data) }
+        let image = entry.image.flatMap { make($0.data) }
 
         lock.lock()
         defer { lock.unlock() }
         let wasForgotten = forgotten.contains(entry.id)
-        beingMade -= 1
-        if beingMade == 0 {
+        beingMade[entry.id] = (beingMade[entry.id] ?? 1) > 1 ? (beingMade[entry.id] ?? 1) - 1 : nil
+        if beingMade.isEmpty {
             forgotten.removeAll()
         }
         guard let image, !wasForgotten else {
@@ -61,17 +63,14 @@ final class ClipboardThumbnails {
         lock.lock()
         defer { lock.unlock() }
         ids.forEach { pictures[$0] = nil }
-        if beingMade > 0 {
-            forgotten.formUnion(ids)
-        }
+        forgotten.formUnion(ids.filter { beingMade[$0] != nil })
     }
 
     func forgetEverything() {
         lock.lock()
         defer { lock.unlock() }
-        if beingMade > 0 {
-            forgotten.formUnion(pictures.keys)
-        }
+        // Also the pictures on their way, which are not among those kept yet.
+        forgotten.formUnion(beingMade.keys)
         pictures.removeAll()
     }
 
@@ -343,6 +342,14 @@ struct ClipboardHistoryView: View {
             if model.query.isEmpty {
                 Text("Type to filter")
                     .foregroundStyle(.tertiary)
+            } else if model.queryIsSelected {
+                // All of it selected, as ⌘A leaves a text field: the system's selection
+                // colour behind the text, and no mark where typing goes on.
+                Text(model.query)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .foregroundStyle(Color(nsColor: .selectedTextColor))
+                    .background(Color(nsColor: .selectedTextBackgroundColor))
             } else {
                 // The space typed last shows as room before the mark where typing goes on.
                 (Text(model.query) + Text("▏").foregroundColor(.accentColor))
@@ -350,7 +357,7 @@ struct ClipboardHistoryView: View {
                     .truncationMode(.head)
             }
             Spacer(minLength: 8)
-            Text(Self.hint(isFiltering: model.isFiltering, isPreviewing: model.preview != nil))
+            Text(Self.hint(isFiltering: model.isFiltering, isPreviewing: model.preview != nil, isSelected: model.queryIsSelected))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
@@ -361,7 +368,7 @@ struct ClipboardHistoryView: View {
         .padding(.horizontal, Self.padding - 9)
         .padding(.bottom, 10)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(model.query.isEmpty ? "Filter: type to filter" : "Filter: \(model.query)")
+        .accessibilityLabel(model.query.isEmpty ? "Filter: type to filter" : "Filter: \(model.query)\(model.queryIsSelected ? ", selected" : "")")
     }
 
     @ViewBuilder private var content: some View {
@@ -437,7 +444,9 @@ struct ClipboardHistoryView: View {
                         }
                         .contextMenu {
                             Button(model.canPaste ? "Paste" : "Copy") { model.paste(entry) }
-                            if entry.plainText != nil {
+                            // By the entry's kind: nothing the entry holds is read to draw
+                            // a row. Text has its text and files have their paths.
+                            if entry.kind != .image {
                                 Button(model.canPaste ? "Paste as Plain Text" : "Copy as Plain Text") { model.pastePlain(entry) }
                             }
                             if model.canPaste {
@@ -514,11 +523,14 @@ struct ClipboardHistoryView: View {
     }
 
     /// The keys worth knowing in the panel as it is now.
-    static func hint(isFiltering: Bool, isPreviewing: Bool) -> String {
+    static func hint(isFiltering: Bool, isPreviewing: Bool, isSelected: Bool = false) -> String {
         if isPreviewing {
             return "Space or Esc closes the preview · ↑ ↓ shows the next"
         }
-        return isFiltering ? "Esc clears · ⌘Y previews" : "Space previews · ⌘1–9 pastes · ⌘P pins"
+        if isSelected {
+            return "Type to replace · ⌫ clears"
+        }
+        return isFiltering ? "Esc clears · ⌘A selects · ⌘Y previews" : "Space previews · ⌘1–9 pastes · ⌘P pins"
     }
 
     static func notRecordingLabel(notKept: Int) -> String {

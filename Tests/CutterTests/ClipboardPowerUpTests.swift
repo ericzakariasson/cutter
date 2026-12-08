@@ -431,7 +431,7 @@ private final class Desk {
         #expect(command(51, "", [.command]) == .remove)
         #expect(command(48, "\t") == nil)
         #expect(command(123, "\u{F702}") == nil)
-        #expect(command(0, "a", [.command]) == nil)
+        #expect(command(11, "b", [.command]) == nil)
         #expect(command(0, "\u{01}", [.control]) == nil)
         #expect(command(0, "") == nil)
         #expect(ClipboardPanelModel.isPrintable("é"))
@@ -457,6 +457,384 @@ private final class Desk {
 
         desk.model.perform(.escape)
         #expect(desk.steps == ["close"])
+    }
+}
+
+// MARK: - Selecting all
+
+/// ⌘A selects all of what was typed, the way it selects the contents of a text field,
+/// and all of the text the preview shows.
+@MainActor
+@Suite struct ClipboardSelectAllTests {
+    private func desk() -> Desk {
+        let desk = Desk()
+        ["one", "two", "three", "four"].forEach { desk.copy($0) }
+        desk.model.prepare()
+        return desk
+    }
+
+    private let commandA: (UInt16, String, NSEvent.ModifierFlags) = (0, "a", [.command])
+
+    @Test func commandAIsThePanelsInEveryState() {
+        let event = keyDown(commandA.0, commandA.1, commandA.2)
+        #expect(ClipboardPanelModel.command(for: event) == .selectAll)
+        #expect(ClipboardPanelModel.command(for: event, isFiltering: true) == .selectAll)
+        #expect(ClipboardPanelModel.command(for: event, isFiltering: true, isPreviewing: true) == .selectAll)
+        #expect(ClipboardPanelModel.command(for: event, isFiltering: false, isPreviewing: true) == .selectAll)
+        // "a" alone is typing, and with other modifiers it is nothing of the panel's.
+        #expect(ClipboardPanelModel.command(for: keyDown(0, "a")) == .type("a"))
+        #expect(ClipboardPanelModel.command(for: keyDown(0, "a", [.command, .shift])) == nil)
+        // Also where there is no list.
+        let empty = Desk()
+        empty.model.prepare()
+        #expect(empty.model.command(for: event) == .selectAll)
+    }
+
+    /// What was typed is selected and nothing else changes: not the filter, not the
+    /// matches, not the selected row.
+    @Test func commandASelectsAllOfWhatWasTyped() {
+        let desk = desk()
+        desk.type("o")
+        let row = desk.model.selectedID
+        #expect(!desk.model.queryIsSelected)
+        desk.model.perform(.selectAll)
+        #expect(desk.model.queryIsSelected)
+        #expect(desk.model.query == "o")
+        #expect(desk.visible == ["four", "two", "one"])
+        #expect(desk.model.selectedID == row)
+        // Again changes nothing.
+        desk.model.perform(.selectAll)
+        #expect(desk.model.queryIsSelected)
+        #expect(ClipboardHistoryView.hint(isFiltering: true, isPreviewing: false, isSelected: true) == "Type to replace · ⌫ clears")
+    }
+
+    /// Backspace on a selected filter clears all of it, and removes no entry.
+    @Test func backspaceClearsASelectedFilter() {
+        for (code, modifiers) in [(UInt16(51), NSEvent.ModifierFlags()), (117, []), (51, [.option])] {
+            let desk = desk()
+            desk.type("tw")
+            desk.model.perform(.selectAll)
+            let command = try! #require(desk.model.command(for: keyDown(code, "", modifiers)))
+            #expect(command == (modifiers.isEmpty ? .deleteBackward : .deleteWordBackward))
+            desk.model.perform(command)
+            #expect(desk.model.query.isEmpty)
+            #expect(!desk.model.queryIsSelected)
+            #expect(desk.model.visible.count == 4)
+            #expect(desk.entries.count == 4)
+            // The row that was selected still is.
+            #expect(desk.selected == "two")
+            // With nothing typed any more, the same key removes an entry again.
+            #expect(desk.model.command(for: keyDown(51)) == .remove)
+        }
+    }
+
+    /// A character typed over a selected filter takes its place.
+    @Test func typingReplacesASelectedFilter() {
+        let desk = desk()
+        desk.type("two")
+        desk.model.perform(.selectAll)
+        desk.model.perform(.type("f"))
+        #expect(desk.model.query == "f")
+        #expect(!desk.model.queryIsSelected)
+        #expect(desk.visible == ["four"])
+        // Typing goes on from there.
+        desk.type("ou")
+        #expect(desk.model.query == "fou")
+
+        // A space over a selection leaves nothing: a filter does not begin with one.
+        desk.model.perform(.selectAll)
+        #expect(desk.model.command(for: keyDown(49, " ")) == .type(" "))
+        desk.model.perform(.type(" "))
+        #expect(desk.model.query.isEmpty)
+        #expect(desk.model.visible.count == 4)
+    }
+
+    @Test func escapeClearsASelectedFilterAsEver() {
+        let desk = desk()
+        desk.type("two")
+        desk.model.perform(.selectAll)
+        desk.model.perform(.escape)
+        #expect(desk.model.query.isEmpty)
+        #expect(!desk.model.queryIsSelected)
+        #expect(desk.steps.isEmpty)
+        desk.model.perform(.escape)
+        #expect(desk.steps == ["close"])
+    }
+
+    /// The keys that move through the rows let go of the selection and move.
+    @Test(arguments: [ClipboardPanelModel.Move.up, .down, .first, .last])
+    func movingThroughTheRowsLetsGoOfTheSelection(_ move: ClipboardPanelModel.Move) {
+        let desk = desk()
+        desk.type("o")
+        desk.model.perform(.move(.down))
+        #expect(desk.selected == "two")
+        desk.model.perform(.selectAll)
+        desk.model.perform(.move(move))
+        #expect(!desk.model.queryIsSelected)
+        #expect(desk.model.query == "o")
+        let expected = [ClipboardPanelModel.Move.up: "four", .down: "one", .first: "four", .last: "one"]
+        #expect(desk.selected == expected[move])
+        // What is typed next is added to the filter, not put in its place.
+        desk.type("n")
+        #expect(desk.model.query == "on")
+    }
+
+    /// Every other key of the panel lets go of the selection too and does what it does.
+    @Test func otherKeysLetGoOfTheSelection() {
+        let desk = desk()
+        desk.type("o")
+        desk.model.perform(.selectAll)
+        desk.model.perform(.togglePin)
+        #expect(!desk.model.queryIsSelected)
+        #expect(desk.entry("four").isPinned)
+        #expect(desk.model.query == "o")
+
+        desk.model.perform(.selectAll)
+        desk.model.perform(.togglePreview)
+        #expect(!desk.model.queryIsSelected)
+        #expect(desk.model.preview != nil)
+        desk.model.perform(.togglePreview)
+
+        desk.model.perform(.selectAll)
+        desk.model.perform(.remove)
+        #expect(!desk.model.queryIsSelected)
+        #expect(desk.entries.count == 3)
+        #expect(desk.model.query == "o")
+
+        // From the mouse as from the keys.
+        desk.model.perform(.selectAll)
+        desk.model.togglePin(desk.entry("two"))
+        #expect(!desk.model.queryIsSelected)
+        desk.model.perform(.selectAll)
+        desk.model.show(desk.entry("two"))
+        #expect(!desk.model.queryIsSelected)
+    }
+
+    /// With nothing typed there is nothing to select. The key is used all the same.
+    @Test func withNothingTypedCommandASelectsNothing() {
+        let desk = desk()
+        let row = desk.model.selectedID
+        desk.model.perform(.selectAll)
+        #expect(!desk.model.queryIsSelected)
+        #expect(desk.model.query.isEmpty)
+        #expect(desk.model.selectedID == row)
+        #expect(desk.model.preview == nil)
+        #expect(desk.steps.isEmpty)
+        // Nor where there is no list.
+        let empty = Desk()
+        empty.model.prepare()
+        empty.model.perform(.selectAll)
+        #expect(!empty.model.queryIsSelected)
+        // Nor when nothing matches what was typed: what was typed is still selected.
+        desk.type("zzz")
+        desk.model.perform(.selectAll)
+        #expect(desk.model.queryIsSelected)
+    }
+
+    /// Nothing of this puts what was typed on a clipboard, and ⌘C copies the selected
+    /// entry as it always does.
+    @Test func whatWasTypedNeverGoesOnTheClipboard() {
+        let desk = desk()
+        let count = desk.pasteboard.changeCount
+        desk.type("tw")
+        desk.model.perform(.selectAll)
+        desk.model.perform(.type("o"))
+        desk.model.perform(.selectAll)
+        desk.model.perform(.deleteBackward)
+        desk.type("thr")
+        desk.model.perform(.selectAll)
+        #expect(desk.pasteboard.changeCount == count)
+        #expect(desk.pasteboard.string(forType: .string) == "four")
+
+        desk.model.perform(.copy)
+        #expect(desk.pasteboard.string(forType: .string) == "three")
+        #expect(desk.steps == ["close"])
+        #expect(!desk.log.contains { $0.contains("thr") || $0.contains("tw") })
+    }
+
+    @Test func theSelectionDoesNotOutlastThePanel() {
+        let desk = desk()
+        desk.type("o")
+        desk.model.perform(.selectAll)
+        desk.model.panelClosed()
+        #expect(!desk.model.queryIsSelected)
+        desk.type("o")
+        desk.model.perform(.selectAll)
+        desk.model.prepare()
+        #expect(!desk.model.queryIsSelected)
+        #expect(desk.model.query.isEmpty)
+    }
+
+    /// In the preview of a text, ⌘A selects all of the text shown. What was typed is
+    /// left alone, selected or not.
+    @Test func inThePreviewOfATextCommandASelectsItsText() {
+        let desk = desk()
+        desk.type("o")
+        desk.model.perform(.togglePreview)
+        #expect(desk.model.preview?.textIsSelected == false)
+        desk.model.perform(.selectAll)
+        #expect(desk.model.preview?.textIsSelected == true)
+        #expect(!desk.model.queryIsSelected)
+        #expect(desk.model.query == "o")
+
+        // Scrolling keeps it; showing another entry starts without it.
+        desk.model.perform(.scrollPreview(1))
+        #expect(desk.model.preview?.textIsSelected == true)
+        desk.model.perform(.move(.down))
+        #expect(desk.model.preview?.textIsSelected == false)
+        desk.model.perform(.selectAll)
+        // ⌘C copies the entry, which is the text shown.
+        desk.model.perform(.copy)
+        #expect(desk.pasteboard.string(forType: .string) == "two")
+    }
+
+    /// Space closes the preview and what was selected in it goes with it.
+    @Test func closingThePreviewLetsGoOfItsSelection() {
+        let desk = desk()
+        desk.model.perform(.togglePreview)
+        desk.model.perform(.selectAll)
+        desk.model.perform(.togglePreview)
+        #expect(desk.model.preview == nil)
+        desk.model.perform(.togglePreview)
+        #expect(desk.model.preview?.textIsSelected == false)
+        desk.model.perform(.selectAll)
+        desk.model.perform(.escape)
+        #expect(desk.model.preview == nil)
+        #expect(desk.steps.isEmpty)
+    }
+
+    /// A picture, files and a colour have no text to select: ⌘A does nothing there.
+    @Test func inOtherPreviewsCommandADoesNothing() throws {
+        let desk = Desk()
+        desk.copy("#FF9F0A")
+        desk.copy(files: ["/Volumes/Sample/One.txt"])
+        desk.copy(item: ["public.png": try picture(width: 30, height: 20, as: .png)])
+        desk.model.prepare()
+        for _ in 0..<3 {
+            desk.model.perform(.togglePreview)
+            desk.model.perform(.selectAll)
+            #expect(desk.model.preview != nil)
+            #expect(desk.model.preview?.textIsSelected == false)
+            #expect(!desk.model.queryIsSelected)
+            desk.model.perform(.togglePreview)
+            desk.model.perform(.move(.down))
+        }
+    }
+
+    /// The text view shows the selection as the system colours selected text.
+    @Test func theSelectedTextOfThePreviewIsColouredAsSelected() throws {
+        let storage = NSTextStorage(string: "made-up\ntext")
+        ClipboardPreviewText.show(selection: true, in: storage)
+        var range = NSRange()
+        let colour = storage.attribute(.backgroundColor, at: 0, effectiveRange: &range) as? NSColor
+        #expect(colour == NSColor.selectedTextBackgroundColor)
+        #expect(range == NSRange(location: 0, length: storage.length))
+        ClipboardPreviewText.show(selection: false, in: storage)
+        #expect(storage.attribute(.backgroundColor, at: 0, effectiveRange: nil) == nil)
+        // Nothing to colour in an empty text.
+        ClipboardPreviewText.show(selection: true, in: NSTextStorage())
+
+        // The same through the view, in a window that is never shown.
+        let scroller = ClipboardPreviewScroller()
+        let view = NSHostingView(rootView: ClipboardPreviewText(text: "made-up text", isCode: false, isSelected: true, scroller: scroller).frame(width: 300, height: 200))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = view
+        defer { window.contentView = nil }
+        view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        let shown = try #require(scroller.scrollView?.documentView as? NSTextView)
+        #expect(shown.textStorage?.attribute(.backgroundColor, at: 0, effectiveRange: nil) as? NSColor == NSColor.selectedTextBackgroundColor)
+        // Nothing in it can be selected by hand, and it does not take the keyboard.
+        #expect(!shown.isSelectable)
+        #expect(!shown.acceptsFirstResponder)
+    }
+
+    /// Space closes a preview that is open over a filter, and leaves the filter and
+    /// the selected row as they were.
+    @Test func spaceClosesAPreviewOverAFilterWithoutTypingASpace() {
+        let desk = desk()
+        desk.type("o")
+        desk.model.perform(.move(.down))
+        desk.model.perform(.togglePreview)
+        let space = keyDown(49, " ")
+        #expect(desk.model.command(for: space) == .togglePreview)
+        desk.model.perform(.togglePreview)
+        #expect(desk.model.preview == nil)
+        #expect(desk.model.query == "o")
+        #expect(desk.selected == "two")
+        // With the preview closed, Space is a character of the filter again.
+        #expect(desk.model.command(for: space) == .type(" "))
+    }
+}
+
+/// How ⌘A reaches the panel. A key held with ⌘ goes to the key window's
+/// `performKeyEquivalent` before anything else; the panel answers there while it holds
+/// the keyboard, uses the key if it has a use for it, and passes it on to nothing
+/// either way: not to Cutter's menu, and not to a view that would beep.
+@MainActor
+@Suite struct ClipboardPanelKeyRoutingTests {
+    private func open(_ desk: Desk) -> (ClipboardPanelController, KeyPanel) {
+        var environment = ClipboardPaster.Environment()
+        environment.frontApp = { nil }
+        environment.log = { _ in }
+        let controller = ClipboardPanelController(recorder: desk.recorder, paster: ClipboardPaster(environment: environment))
+        controller.listensToTheSystem = false
+        controller.putsThePanelOnScreen = false
+        controller.model.environment.canPaste = { true }
+        controller.model.details.lookUp = { _ in nil }
+        controller.toggle()
+        // The panel as it is built for the screen, not shown, told that it has the keyboard.
+        let panel = controller.makePanel()
+        panel.holdsKeyboardOverride = true
+        return (controller, panel)
+    }
+
+    @Test func commandAReachesThePanelAsAKeyEquivalentAndIsUsed() {
+        let desk = Desk()
+        ["one", "two"].forEach { desk.copy($0) }
+        let (controller, panel) = open(desk)
+        #expect(controller.handleKey(keyDown(31, "o")))
+
+        #expect(panel.performKeyEquivalent(with: keyDown(0, "a", [.command])))
+        #expect(controller.model.queryIsSelected)
+        // Then Backspace, which is no key equivalent and arrives as a key press.
+        panel.sendEvent(keyDown(51))
+        #expect(controller.model.query.isEmpty)
+        #expect(desk.entries.count == 2)
+    }
+
+    /// With nothing to select, the panel takes ⌘A all the same: it goes no further.
+    @Test func commandAGoesNoFurtherWhenThereIsNothingToSelect() {
+        let desk = Desk()
+        ["one", "two"].forEach { desk.copy($0) }
+        let (controller, panel) = open(desk)
+        #expect(controller.handleKey(keyDown(0, "a", [.command])))
+        #expect(panel.performKeyEquivalent(with: keyDown(0, "a", [.command])))
+        #expect(!controller.model.queryIsSelected)
+        #expect(controller.isOpen)
+
+        // In the preview, of a text and after it has closed again.
+        #expect(controller.handleKey(keyDown(49, " ")))
+        #expect(panel.performKeyEquivalent(with: keyDown(0, "a", [.command])))
+        #expect(controller.model.preview?.textIsSelected == true)
+
+        // With an empty history.
+        let empty = Desk()
+        let (emptyController, emptyPanel) = open(empty)
+        #expect(emptyController.model.content == .empty)
+        #expect(emptyPanel.performKeyEquivalent(with: keyDown(0, "a", [.command])))
+        #expect(emptyController.handleKey(keyDown(0, "a", [.command])))
+    }
+
+    /// A panel that does not hold the keyboard leaves ⌘A to whoever does.
+    @Test func aPanelWithoutTheKeyboardLeavesCommandAAlone() {
+        let desk = Desk()
+        desk.copy("one")
+        let (controller, panel) = open(desk)
+        #expect(controller.handleKey(keyDown(31, "o")))
+        panel.holdsKeyboardOverride = false
+        #expect(!panel.performKeyEquivalent(with: keyDown(0, "a", [.command])))
+        #expect(!controller.model.queryIsSelected)
     }
 }
 
@@ -1350,6 +1728,52 @@ private final class Desk {
         desk.recorder.togglePin(desk.entry("one").id)
         #expect(desk.forgotten.isEmpty)
         #expect(desk.recorder.facts.count == 2)
+    }
+
+    /// An entry that leaves while its small picture is being made: the picture is not
+    /// kept when it arrives.
+    @Test func aThumbnailStillBeingMadeForAnEntryThatLeftIsDropped() throws {
+        let thumbnails = ClipboardThumbnails()
+        let entry = ClipboardEntry(date: Date(), kind: .image, items: [[.init(type: "public.png", data: try picture(width: 40, height: 30, as: .png))]])
+        let other = ClipboardEntry(date: Date(), kind: .image, items: [[.init(type: "public.png", data: try picture(width: 41, height: 30, as: .png))]])
+        var made = 0
+        let late = thumbnails.load(entry) { data in
+            made += 1
+            // The entry is removed while its picture is being scaled.
+            thumbnails.forget([entry.id])
+            return ClipboardThumbnails.thumbnail(of: data)
+        }
+        #expect(made == 1)
+        #expect(late == nil)
+        #expect(thumbnails.count == 0)
+        #expect(thumbnails.cached(entry) == nil)
+
+        // The same when everything is forgotten meanwhile.
+        #expect(thumbnails.load(other) != nil)
+        let cleared = thumbnails.load(entry) { data in
+            thumbnails.forgetEverything()
+            return ClipboardThumbnails.thumbnail(of: data)
+        }
+        #expect(cleared == nil)
+        #expect(thumbnails.count == 0)
+
+        // Once nothing is being made, nothing is held against an entry any more.
+        #expect(thumbnails.load(other) != nil)
+        #expect(thumbnails.count == 1)
+    }
+
+    /// The row's menu offers plain text by the entry's kind, which reads nothing the
+    /// entry holds: text has its text and files have their paths, a picture has neither.
+    @Test func whichEntriesHavePlainTextIsKnownFromTheirKind() throws {
+        let desk = Desk()
+        desk.copy("made-up")
+        desk.copy(files: ["/Volumes/Sample/One.txt"])
+        desk.copy(item: ["public.png": try picture(width: 30, height: 20, as: .png)])
+        desk.copy(item: [utf8: Data("named".utf8), "public.url": Data("https://example.com".utf8)])
+        #expect(desk.entries.count == 4)
+        for entry in desk.entries {
+            #expect((entry.kind != .image) == (entry.plainText != nil))
+        }
     }
 
     @Test func thumbnailsLetGoOfTheEntriesTheyAreTold() throws {

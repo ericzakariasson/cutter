@@ -37,6 +37,8 @@ final class ClipboardPanelModel: ObservableObject {
         /// Take the last character off what is typed, or the last word.
         case deleteBackward
         case deleteWordBackward
+        /// Select all of what is typed, or all of the text the preview shows.
+        case selectAll
         /// Escape: out of the preview, then out of the filter, then out of the panel.
         case escape
         case close
@@ -86,6 +88,11 @@ final class ClipboardPanelModel: ObservableObject {
     @Published var selectedID: ClipboardEntry.ID?
     /// What was typed since the panel opened.
     @Published private(set) var query = ""
+    /// Whether all of what was typed is selected, as ⌘A selects the contents of a text
+    /// field: the next character typed takes its place, and Backspace clears it. There
+    /// is no selecting a part of it. It is selected for typing over only: no key puts
+    /// what was typed on the clipboard.
+    @Published private(set) var queryIsSelected = false
     /// The selected entry in full, while it is being shown.
     @Published private(set) var preview: ClipboardPreview?
     /// The entries listed: all of them, or those that hold what was typed.
@@ -160,6 +167,7 @@ final class ClipboardPanelModel: ObservableObject {
         recorder.refreshAccess()
         recorder.check()
         query = ""
+        queryIsSelected = false
         preview = nil
         list(entries)
         selectedID = restingSelection
@@ -173,6 +181,7 @@ final class ClipboardPanelModel: ObservableObject {
             query = ""
             list(entries)
         }
+        queryIsSelected = false
         preview = nil
     }
 
@@ -208,6 +217,15 @@ final class ClipboardPanelModel: ObservableObject {
 
     func perform(_ command: Command) {
         followsNewest = false
+        // What a selection means is settled here: typing and deleting act on all of
+        // what was selected, scrolling leaves it, and anything else lets go of it.
+        let actsOnWholeQuery = queryIsSelected
+        switch command {
+        case .selectAll, .scrollPreview:
+            break
+        default:
+            deselect()
+        }
         switch command {
         case .move(let move):
             self.move(move)
@@ -264,12 +282,20 @@ final class ClipboardPanelModel: ObservableObject {
             guard content == .list else {
                 return
             }
+            // What is typed over a selection takes its place.
+            let before = actsOnWholeQuery ? "" : query
             // A filter does not begin with a space.
-            let typed = query.isEmpty ? String(characters.drop(while: { $0 == " " })) : characters
-            setQuery(String((query + typed).prefix(Self.queryLimit)))
+            let typed = before.isEmpty ? String(characters.drop(while: { $0 == " " })) : characters
+            setQuery(String((before + typed).prefix(Self.queryLimit)))
         case .deleteBackward:
-            setQuery(String(query.dropLast()))
+            setQuery(actsOnWholeQuery ? "" : String(query.dropLast()))
+        case .selectAll:
+            selectAll()
         case .deleteWordBackward:
+            guard !actsOnWholeQuery else {
+                setQuery("")
+                return
+            }
             var shorter = Substring(query)
             while shorter.last == " " {
                 shorter.removeLast()
@@ -291,9 +317,32 @@ final class ClipboardPanelModel: ObservableObject {
         }
     }
 
+    /// ⌘A. In the preview of a text, all of the text shown is selected; in the list,
+    /// all of what was typed. Where there is nothing to select, nothing happens: the
+    /// key is the panel's all the same and goes no further.
+    private func selectAll() {
+        if preview != nil {
+            if case .text = preview?.content {
+                preview?.textIsSelected = true
+            }
+        } else if content == .list, !query.isEmpty {
+            queryIsSelected = true
+        }
+    }
+
+    private func deselect() {
+        if queryIsSelected {
+            queryIsSelected = false
+        }
+        if preview?.textIsSelected == true {
+            preview?.textIsSelected = false
+        }
+    }
+
     /// Typing ends the preview and selects the first match. Emptying what was typed
     /// brings the whole list back around the entry that was selected.
     private func setQuery(_ new: String) {
+        queryIsSelected = false
         guard new != query else {
             return
         }
@@ -331,6 +380,7 @@ final class ClipboardPanelModel: ObservableObject {
 
     func togglePin(_ entry: ClipboardEntry) {
         followsNewest = false
+        deselect()
         selectedID = entry.id
         recorder.togglePin(entry.id)
     }
@@ -388,6 +438,7 @@ final class ClipboardPanelModel: ObservableObject {
     /// read at a size that fills the panel off the main thread and follows.
     func show(_ entry: ClipboardEntry) {
         followsNewest = false
+        queryIsSelected = false
         selectedID = entry.id
         var preview = ClipboardPreview(entry, row: details.row(for: entry))
         guard preview.needsPicture, let data = entry.image?.data else {
@@ -462,7 +513,10 @@ final class ClipboardPanelModel: ObservableObject {
         case ([.command], KeyCode.delete), ([.command], KeyCode.forwardDelete): return .remove
         case ([.command, .shift], KeyCode.delete): return .clear
         case ([], KeyCode.escape): return .escape
-        case ([], KeyCode.space), ([.shift], KeyCode.space): return isFiltering ? .type(" ") : .togglePreview
+        // Space closes the preview it opened, also over a filter; otherwise it is a
+        // character of what is typed once something is typed.
+        case ([], KeyCode.space), ([.shift], KeyCode.space):
+            return isPreviewing || !isFiltering ? .togglePreview : .type(" ")
         case ([], KeyCode.pageDown): return isPreviewing ? .scrollPreview(1) : nil
         case ([], KeyCode.pageUp): return isPreviewing ? .scrollPreview(-1) : nil
         default: break
@@ -472,6 +526,7 @@ final class ClipboardPanelModel: ObservableObject {
                 return .pasteRow(digit + 1)
             }
             switch event.charactersIgnoringModifiers?.lowercased() {
+            case "a": return .selectAll
             case "c": return .copy
             case "w": return .close
             case "p": return .togglePin

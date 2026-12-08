@@ -34,6 +34,8 @@ struct ClipboardPreview {
     /// Whether a picture belongs to it, which is read apart from the rest.
     let needsPicture: Bool
     var picture: NSImage?
+    /// Whether all of the text shown is selected, as after ⌘A. Text only.
+    var textIsSelected = false
 
     init(_ entry: ClipboardEntry, row: ClipboardRowDetails.Row) {
         id = entry.id
@@ -147,7 +149,7 @@ struct ClipboardPreviewView: View {
         switch preview.content {
         case .text(let text, let isCode, let note):
             VStack(spacing: 0) {
-                ClipboardPreviewText(text: text, isCode: isCode, scroller: scroller)
+                ClipboardPreviewText(text: text, isCode: isCode, isSelected: preview.textIsSelected, scroller: scroller)
                 if let note {
                     Divider()
                     Text(note)
@@ -202,10 +204,23 @@ struct ClipboardPreviewView: View {
 
 /// Text of any length, scrolled. AppKit's text view lays out only what shows, which a
 /// long text needs.
+///
+/// The text view never has the keyboard, the panel does, so it cannot hold a selection
+/// of its own. All of the text being selected is shown the way a selection looks: the
+/// system's selection colour behind every character.
 struct ClipboardPreviewText: NSViewRepresentable {
     let text: String
     let isCode: Bool
+    var isSelected = false
     let scroller: ClipboardPreviewScroller
+
+    final class Coordinator {
+        var showsSelection = false
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSTextView.scrollableTextView()
@@ -236,9 +251,24 @@ struct ClipboardPreviewText: NSViewRepresentable {
         if view.string != text {
             view.string = text
             view.textColor = .labelColor
+            context.coordinator.showsSelection = false
             // Another entry begins at its beginning.
             scrollView.contentView.scroll(to: .zero)
             scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
+        if context.coordinator.showsSelection != isSelected, let storage = view.textStorage {
+            context.coordinator.showsSelection = isSelected
+            Self.show(selection: isSelected, in: storage)
+        }
+    }
+
+    /// Colours every character as selected text is coloured, or takes that off again.
+    static func show(selection: Bool, in storage: NSTextStorage) {
+        let all = NSRange(location: 0, length: storage.length)
+        if selection {
+            storage.addAttribute(.backgroundColor, value: NSColor.selectedTextBackgroundColor, range: all)
+        } else {
+            storage.removeAttribute(.backgroundColor, range: all)
         }
     }
 

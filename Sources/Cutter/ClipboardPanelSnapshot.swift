@@ -16,11 +16,11 @@ import SwiftUI
 /// The drawing has a plain background; the panel's real surface cannot be drawn
 /// off-screen. Debug builds only:
 ///
-///     .build/debug/Cutter --snapshot-clipboard <file.png> [list | pinned | filter | nothing | text | picture | files | empty | ask | setting | denied]
+///     .build/debug/Cutter --snapshot-clipboard <file.png> [list | pinned | filter | selected | nothing | text | text-selected | picture | files | empty | ask | setting | denied]
 enum ClipboardPanelSnapshot {
     static func run(to path: String?, state: String?) -> Int32 {
         guard let path else {
-            print("usage: Cutter --snapshot-clipboard <file.png> [list | pinned | filter | nothing | text | picture | files | empty | ask | setting | denied]")
+            print("usage: Cutter --snapshot-clipboard <file.png> [list | pinned | filter | selected | nothing | text | text-selected | picture | files | empty | ask | setting | denied]")
             return 2
         }
         _ = NSApplication.shared
@@ -72,7 +72,7 @@ enum ClipboardPanelSnapshot {
                 model.selectedID = model.entries.first { $0.kind == kind && (word.isEmpty || ($0.text ?? "").contains(word)) }?.id
             }
             switch state {
-            case "pinned", "filter", "text", "picture", "files":
+            case "pinned", "filter", "selected", "text", "text-selected", "picture", "files":
                 // Two entries pinned: a colour and a link.
                 select(.text, holding: "#FF9F0A")
                 model.perform(.togglePin)
@@ -83,10 +83,16 @@ enum ClipboardPanelSnapshot {
             }
             switch state {
             case "filter": model.perform(.type("exam"))
+            case "selected":
+                model.perform(.type("exam"))
+                model.perform(.selectAll)
             case "nothing": model.perform(.type("zebra crossing"))
-            case "text":
+            case "text", "text-selected":
                 select(.text, holding: "func greet")
                 model.perform(.togglePreview)
+                if state == "text-selected" {
+                    model.perform(.selectAll)
+                }
             case "picture":
                 select(.image)
                 model.perform(.togglePreview)

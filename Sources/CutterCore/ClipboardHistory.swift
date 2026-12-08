@@ -51,6 +51,9 @@ public struct ClipboardEntry: Identifiable, Equatable, Codable, Sendable {
         self.isPinned = isPinned
     }
 
+    /// An entry encoded without saying whether it is pinned reads as not pinned.
+    /// Nothing writes entries anywhere today; this only keeps the encoded form open
+    /// to entries that leave the field out.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(UUID.self, forKey: .id)
