@@ -24,7 +24,13 @@ public enum ClipboardSearch {
     /// What can be searched of an entry, folded: the whole text of a text entry, the
     /// address and the name of a link, and the names of copied files. The formatting
     /// kept with text is not searched, and a picture has nothing to search.
+    ///
+    /// Of a hidden entry nothing it holds is searched. It is found by what it is: the
+    /// words "credential", "secret" and "hidden", and its kind.
     public static func text(of entry: ClipboardEntry) -> String {
+        if let kind = entry.hiddenKind {
+            return fold("credential secret hidden \(kind.label)")
+        }
         var parts: [String] = []
         switch entry.kind {
         case .text:

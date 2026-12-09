@@ -205,7 +205,8 @@ struct ClipboardFacts: Equatable {
     /// Safe to call from any thread.
     static func make(_ entry: ClipboardEntry, home: String?) -> ClipboardFacts {
         var pixelSize: PixelSize?
-        if entry.kind == .image, let data = entry.image?.data, let size = ClipboardThumbnails.pixelSize(of: data) {
+        // Of a hidden picture not even its size is worked out.
+        if entry.kind == .image, !entry.isHidden, let data = entry.image?.data, let size = ClipboardThumbnails.pixelSize(of: data) {
             pixelSize = PixelSize(width: size.width, height: size.height)
         }
         return ClipboardFacts(digest: ClipboardDigest(entry, home: home), pixelSize: pixelSize)
@@ -238,10 +239,10 @@ enum ClipboardWriter {
 /// nothing of what was copied, and reads the clipboard itself only when the count has
 /// moved and macOS allows Cutter to read without asking.
 ///
-/// The clipboard is read on the main thread, where it was copied to. What takes time
-/// afterwards, making a picture smaller and working out how a large entry is described
-/// and searched, happens on a queue of its own, one entry after the other, so that the
-/// entries reach the history in the order they were copied.
+/// The clipboard is read on the main thread, where it was copied to. What follows
+/// happens on a queue of its own, one entry after the other, so that the entries reach
+/// the history in the order they were copied: making a picture smaller, looking at the
+/// text for a credential, and working out how the entry is described and searched.
 ///
 /// The history is kept in memory. Nothing of it is written anywhere, and it is gone
 /// when Cutter quits.
@@ -263,8 +264,6 @@ final class ClipboardRecorder: ObservableObject {
     }
 
     static let pollInterval: TimeInterval = 0.5
-    /// An entry larger than this is described and made searchable off the main thread.
-    static let heavyBytes = 256 * 1024
     private static let workQueue = DispatchQueue(label: "com.ericzakariasson.Cutter.clipboard", qos: .userInitiated)
 
     @Published private(set) var history: ClipboardHistory
@@ -385,10 +384,11 @@ final class ClipboardRecorder: ObservableObject {
 
     /// Takes an entry that was just read into the history.
     ///
-    /// A small one goes in at once. One with a picture to make smaller, or large
-    /// enough that describing it takes time, is worked on off the main thread first;
-    /// while one is on its way, those that follow go the same way behind it, so that
-    /// none overtakes.
+    /// Before it gets there it is worked on, off the main thread: a picture is made
+    /// smaller, the text is looked at for a credential, and how the entry is described
+    /// and searched is worked out. One entry after the other, so that none overtakes.
+    /// An entry reaches the history, and so the screen, only once it is known whether
+    /// it is to be hidden.
     private func take(_ entry: ClipboardEntry) {
         let compacts = ClipboardReader.needsCompacting(entry)
         if !compacts, entry.byteCount > history.limits.bytesPerEntry {
@@ -396,26 +396,26 @@ final class ClipboardRecorder: ObservableObject {
             return
         }
         let home = environment.home
-        if !compacts, entry.byteCount <= Self.heavyBytes, entriesOnTheirWay == 0 {
-            keep(entry, facts: ClipboardFacts.make(entry, home: home))
-            return
-        }
         entriesOnTheirWay += 1
         let clearings = self.clearings
         let limit = history.limits.bytesPerEntry
         environment.inBackground { [environment] in
-            let compacted = ClipboardReader.compacted(entry)
-            let facts = compacted.byteCount <= limit ? ClipboardFacts.make(compacted, home: home) : nil
+            var worked = ClipboardReader.compacted(entry)
+            var facts: ClipboardFacts?
+            if worked.byteCount <= limit {
+                worked.secret = ClipboardSecrets.kind(of: worked)
+                facts = ClipboardFacts.make(worked, home: home)
+            }
             environment.onMain { [weak self] in
                 guard let self else {
                     return
                 }
                 self.entriesOnTheirWay -= 1
                 guard clearings == self.clearings else {
-                    self.environment.log("not kept: the history was cleared while one \(compacted.kind.rawValue) was on its way")
+                    self.environment.log("not kept: the history was cleared while one \(worked.kind.rawValue) was on its way")
                     return
                 }
-                self.keep(compacted, facts: facts)
+                self.keep(worked, facts: facts)
             }
         }
     }
@@ -426,7 +426,8 @@ final class ClipboardRecorder: ObservableObject {
         change(adding: facts.map { [entry.id: $0] } ?? [:]) { result = $0.add(entry) }
         switch result {
         case .added:
-            environment.log("kept \(entry.kind.rawValue), \(size); \(summary)")
+            // That it is hidden, not what it was recognised as.
+            environment.log("kept \(entry.kind.rawValue), \(size)\(entry.isHidden ? ", hidden" : ""); \(summary)")
         case .movedToTop:
             environment.log("\(entry.kind.rawValue) copied again, moved to the top; \(summary)")
         case .tooLarge:
@@ -514,6 +515,33 @@ final class ClipboardRecorder: ObservableObject {
         copiesNotRead = 0
         let kept = history.entries.count
         environment.log("cleared, \(before - kept) removed\(kept > 0 ? ", \(kept) pinned kept" : "")")
+    }
+
+    /// The user's word on whether an entry is shown: hidden like a credential, or
+    /// shown normally although it was recognised as one.
+    ///
+    /// How the entry is described and searched depends on it, and working that out
+    /// reads the entry, so it happens where a new entry's does, behind whatever is on
+    /// its way. The entry changes on the screen when that is done.
+    func setHidden(_ hidden: Bool, for id: ClipboardEntry.ID) {
+        guard var entry = history.entries.first(where: { $0.id == id }), entry.isHidden != hidden else {
+            return
+        }
+        entry.isHiddenByUser = hidden
+        let home = environment.home
+        environment.inBackground { [environment] in
+            let facts = ClipboardFacts.make(entry, home: home)
+            environment.onMain { [weak self] in
+                guard let self else {
+                    return
+                }
+                var found = false
+                self.change(adding: [id: facts]) { found = $0.setHidden(hidden, id: id) }
+                if found {
+                    self.environment.log(hidden ? "one entry hidden by hand" : "one entry shown by hand")
+                }
+            }
+        }
     }
 
     /// Pins the entry, or lets go of it if it is pinned.

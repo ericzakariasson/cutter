@@ -1545,19 +1545,24 @@ private final class Desk {
         desk.doHeldWork()
         #expect(desk.entries.map(\.kind) == [.text, .text, .image])
         #expect(desk.texts == ["and one more", "copied after the picture", nil])
-        // With nothing on its way, a small copy goes in at once again.
-        desk.copy("at once")
-        #expect(desk.texts.first == "at once")
-        #expect(desk.heldWork.isEmpty)
+        // Every copy is worked on that way, a small one too: it is looked at for a
+        // credential before it reaches the history.
+        desk.copy("small and held")
+        #expect(desk.texts.first == "and one more")
+        #expect(desk.heldWork.count == 1)
+        desk.doHeldWork()
+        #expect(desk.texts.first == "small and held")
     }
 
-    /// A large text is described and made searchable off the main thread too.
-    @Test func aLargeTextIsWorkedOnOffTheMainThread() {
+    /// Text, small or large, is described and made searchable off the main thread.
+    @Test func textIsWorkedOnOffTheMainThread() {
         let desk = Desk()
         desk.holdsWork = true
         desk.copy("small")
+        #expect(desk.entries.isEmpty)
+        #expect(desk.heldWork.count == 1)
+        desk.doHeldWork()
         #expect(desk.texts == ["small"])
-        #expect(desk.heldWork.isEmpty)
 
         desk.copy(String(repeating: "made-up words\n", count: 30_000))
         #expect(desk.entries.count == 1)

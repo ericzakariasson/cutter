@@ -17,6 +17,9 @@ struct ClipboardPreview {
         /// The files' paths, one to a line.
         case files([String])
         case color(ClipboardColor, written: String)
+        /// A hidden entry that has not been revealed: nothing of it, only what kind it
+        /// is and how much there is of it.
+        case hidden(kind: String, amount: String?)
     }
 
     /// How much of a text is shown: the first megabyte, which is some hundreds of
@@ -36,12 +39,55 @@ struct ClipboardPreview {
     var picture: NSImage?
     /// Whether all of the text shown is selected, as after ⌘A. Text only.
     var textIsSelected = false
+    /// Whether the entry is one that is kept off the screen. Such a preview opens
+    /// without showing it, and shows it only when told to.
+    let isOfHiddenEntry: Bool
+    /// Whether a hidden entry is being shown all the same. Every preview starts
+    /// without: a new one is made when another entry is selected and when the preview
+    /// is opened again.
+    let isRevealed: Bool
 
-    init(_ entry: ClipboardEntry, row: ClipboardRowDetails.Row) {
+    init(_ entry: ClipboardEntry, row: ClipboardRowDetails.Row, isRevealed: Bool = false) {
         id = entry.id
-        title = row.title
-        kind = [row.kind, row.app?.name].compactMap { $0 }.joined(separator: " · ")
-        switch row.summary.flavor {
+        guard let hiddenKind = entry.hiddenKind else {
+            isOfHiddenEntry = false
+            self.isRevealed = false
+            title = row.title
+            kind = [row.kind, row.app?.name].compactMap { $0 }.joined(separator: " · ")
+            (content, needsPicture) = Self.content(of: entry, flavor: row.summary.flavor, title: row.title)
+            return
+        }
+        isOfHiddenEntry = true
+        self.isRevealed = isRevealed
+        // The row's kind is "API key, 51 characters": the kind is the title here, and
+        // how much there is of it goes with the app below.
+        let amount = row.kind.components(separatedBy: ", ").dropFirst().first
+        title = hiddenKind.label
+        kind = [amount, row.app?.name].compactMap { $0 }.joined(separator: " · ")
+        guard isRevealed else {
+            content = .hidden(kind: hiddenKind.label, amount: amount)
+            needsPicture = false
+            return
+        }
+        // Shown as what it is, plainly: text as text, in a typeface of one width.
+        switch entry.kind {
+        case .text: (content, needsPicture) = Self.content(of: entry, flavor: .text, title: "", isCode: true)
+        case .files: (content, needsPicture) = Self.content(of: entry, flavor: .files, title: "")
+        case .image: (content, needsPicture) = Self.content(of: entry, flavor: .picture, title: "")
+        }
+    }
+
+    /// What is shown of an entry that is not hidden, or of one that was revealed.
+    private static func content(
+        of entry: ClipboardEntry, flavor: ClipboardSummary.Flavor, title: String, isCode: Bool? = nil
+    ) -> (Content, needsPicture: Bool) {
+        let content: Content
+        let needsPicture: Bool
+        switch flavor {
+        case .hidden:
+            // Not reached: a hidden entry is handled before this is asked.
+            content = .hidden(kind: ClipboardSecretKind.secret.label, amount: nil)
+            needsPicture = false
         case .picture:
             content = .picture
             needsPicture = true
@@ -50,7 +96,7 @@ struct ClipboardPreview {
             // A copied picture file can bring the picture itself along.
             needsPicture = entry.image != nil
         case .color(let color):
-            content = .color(color, written: row.title)
+            content = .color(color, written: title)
             needsPicture = false
         case .link, .text:
             let (text, isWhole) = entry.textPrefix(maxBytes: Self.textBytes)
@@ -61,9 +107,10 @@ struct ClipboardPreview {
             }
             let all = entry.items.reduce(0) { $0 + ($1.first { $0.type == ClipboardRules.plainText }?.data.count ?? 0) }
             let note = isWhole ? nil : "The first \(ClipboardRecorder.size(Self.textBytes)) of \(ClipboardRecorder.size(all)) is shown."
-            content = .text(shown, isCode: row.summary.flavor == .text && ClipboardCode.looksLikeCode(text), note: note)
+            content = .text(shown, isCode: isCode ?? (flavor == .text && ClipboardCode.looksLikeCode(text)), note: note)
             needsPicture = false
         }
+        return (content, needsPicture)
     }
 
     /// A path with the home folder as `~`.
@@ -121,6 +168,8 @@ struct ClipboardPreviewView: View {
     /// The row's small picture, shown until the larger one has been read.
     let thumbnail: NSImage?
     let scroller: ClipboardPreviewScroller
+    /// Shows a hidden entry, or stops showing it.
+    var toggleReveal: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -140,13 +189,54 @@ struct ClipboardPreviewView: View {
             Divider()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if preview.isOfHiddenEntry, preview.isRevealed {
+                Divider()
+                HStack {
+                    Spacer()
+                    revealButton("Hide")
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 8)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Preview of \(preview.title)")
     }
 
+    private func revealButton(_ title: String) -> some View {
+        Button(action: toggleReveal) {
+            HStack(spacing: 6) {
+                Text(title)
+                Text("⌘R")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.bordered)
+        .focusable(false)
+    }
+
+    /// A hidden entry before it is revealed: a lock, what it is, and the way to show it.
+    private func hidden(kind: String, amount: String?) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 34))
+                .foregroundStyle(.secondary)
+            Text("Hidden credential")
+                .font(.headline)
+            Text([kind, amount].compactMap { $0 }.joined(separator: ", "))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            revealButton("Reveal")
+                .controlSize(.large)
+                .padding(.top, 6)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     @ViewBuilder private var content: some View {
         switch preview.content {
+        case .hidden(let kind, let amount):
+            hidden(kind: kind, amount: amount)
         case .text(let text, let isCode, let note):
             VStack(spacing: 0) {
                 ClipboardPreviewText(text: text, isCode: isCode, isSelected: preview.textIsSelected, scroller: scroller)

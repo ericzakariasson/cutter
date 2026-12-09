@@ -146,12 +146,16 @@ final class ClipboardRowDetails {
     private struct Shown: Equatable {
         var id: ClipboardEntry.ID
         var source: String?
+        var isHidden: Bool
     }
 
     /// What is kept of an entry on its own, whatever else is in the history.
     private struct Kept {
         var facts: ClipboardFacts
         var fileIcon: NSImage?
+        /// Whether this was worked out for the entry hidden. What is kept for one
+        /// state is never used for the other.
+        var isHidden: Bool
     }
 
     /// How many entries something is kept for, and how many apps.
@@ -166,7 +170,7 @@ final class ClipboardRowDetails {
     /// entry without is read here, once. What is kept afterwards is for these entries
     /// and the apps they came from, and for nothing that is no longer among them.
     func show(_ entries: [ClipboardEntry], facts: [ClipboardEntry.ID: ClipboardFacts] = [:]) {
-        let now = entries.map { Shown(id: $0.id, source: $0.source) }
+        let now = entries.map { Shown(id: $0.id, source: $0.source, isHidden: $0.isHidden) }
         guard now != shown else {
             return
         }
@@ -174,7 +178,11 @@ final class ClipboardRowDetails {
 
         var next: [ClipboardEntry.ID: Kept] = [:]
         for entry in entries {
-            next[entry.id] = kept[entry.id] ?? keep(entry, facts: facts[entry.id] ?? ClipboardFacts.make(entry, home: home))
+            if let known = kept[entry.id], known.isHidden == entry.isHidden {
+                next[entry.id] = known
+            } else {
+                next[entry.id] = keep(entry, facts: facts[entry.id] ?? ClipboardFacts.make(entry, home: home))
+            }
         }
         kept = next
         let sources = Set(entries.compactMap(\.source))
@@ -190,7 +198,14 @@ final class ClipboardRowDetails {
     }
 
     private func keep(_ entry: ClipboardEntry, facts: ClipboardFacts) -> Kept {
-        Kept(facts: facts, fileIcon: entry.kind == .files ? entry.fileURLs.first.flatMap(iconOfFile) : nil)
+        // What was worked out for an entry in another state than it is in now is not
+        // used: the entry is read again here. That does not happen in the app, where
+        // the recorder hands over facts made for the state it then sets.
+        let isCurrent = (facts.digest.readings.first?.flavor == .hidden) == entry.isHidden
+        let facts = isCurrent ? facts : ClipboardFacts.make(entry, home: home)
+        // A hidden entry shows a lock, not the icon of its file.
+        let fileIcon = entry.kind == .files && !entry.isHidden ? entry.fileURLs.first.flatMap(iconOfFile) : nil
+        return Kept(facts: facts, fileIcon: fileIcon, isHidden: entry.isHidden)
     }
 
     private func row(summary: ClipboardSummary, kept: Kept, app: App?) -> Row {
@@ -373,7 +388,8 @@ struct ClipboardHistoryView: View {
         case .list:
             if let preview = model.preview {
                 ClipboardPreviewView(
-                    preview: preview, thumbnail: model.selectedEntry.flatMap(thumbnails.cached), scroller: scroller
+                    preview: preview, thumbnail: model.selectedEntry.flatMap(thumbnails.cached), scroller: scroller,
+                    toggleReveal: { model.perform(.toggleReveal) }
                 )
             } else if model.visible.isEmpty {
                 UnavailableMessage(
@@ -451,6 +467,7 @@ struct ClipboardHistoryView: View {
                             Divider()
                             Button("Preview") { model.show(entry) }
                             Button(entry.isPinned ? "Unpin" : "Pin") { model.togglePin(entry) }
+                            Button(entry.isHidden ? "Show Normally" : "Hide as Credential") { model.toggleHidden(entry) }
                             Divider()
                             Button("Remove") { model.remove(entry) }
                         }
@@ -620,7 +637,8 @@ private struct ClipboardRow: View {
         .onHover { isHovered = $0 }
         .onAppear(perform: loadThumbnail)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.title), \(detail)\(entry.isPinned ? ", pinned" : "")")
+        // A hidden entry is read out as that, not as its dots.
+        .accessibilityLabel("\(summary.flavor == .hidden ? "Hidden credential" : row.title), \(detail)\(entry.isPinned ? ", pinned" : "")")
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 
@@ -657,6 +675,9 @@ private struct ClipboardRow: View {
                         .strokeBorder(.separator, lineWidth: 1)
                 )
                 .padding(2)
+        case .hidden:
+            // A lock, whatever is behind it: no picture, no colour, no file's icon.
+            tile("lock.fill", tint: .gray)
         case .link:
             tile("link", tint: .blue)
         case .text:
@@ -677,7 +698,8 @@ private struct ClipboardRow: View {
     }
 
     private func loadThumbnail() {
-        guard entry.kind == .image, image == nil else {
+        // Of a hidden picture no small picture is made either.
+        guard entry.kind == .image, !entry.isHidden, image == nil else {
             return
         }
         let store = thumbnails

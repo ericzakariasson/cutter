@@ -142,6 +142,8 @@ public struct ClipboardSummary: Hashable, Sendable {
         case text
         case picture
         case files
+        /// Kept off the screen: a credential, or something the user chose to hide.
+        case hidden
     }
 
     public var flavor: Flavor
@@ -168,6 +170,10 @@ public struct ClipboardSummary: Hashable, Sendable {
     /// always one. A link has up to three: with the part of its address that usually
     /// tells it apart, with all that follows the site, and with the address as copied.
     public static func readings(of entry: ClipboardEntry, home: String? = nil) -> [ClipboardSummary] {
+        // A hidden entry has one description, and nothing it holds is in it.
+        if let kind = entry.hiddenKind {
+            return [hidden(entry, as: kind)]
+        }
         switch entry.kind {
         case .image:
             return [ClipboardSummary(flavor: .picture, title: "Picture", kind: "Picture")]
@@ -206,6 +212,27 @@ public struct ClipboardSummary: Hashable, Sendable {
 
     public static func tellingApart(_ entries: [ClipboardEntry], home: String? = nil) -> [ClipboardSummary] {
         tellingApart(entries.map { readings(of: $0, home: home) })
+    }
+
+    /// What stands where a hidden entry's title would be: the same for every one of
+    /// them, so that it says nothing, not even how long the entry is.
+    public static let hiddenTitle = "••••••••••••"
+
+    /// A hidden entry: dots for a title, and for its kind what it was recognised as and
+    /// how much there is of it. No character of it, and nothing made of its characters.
+    private static func hidden(_ entry: ClipboardEntry, as kind: ClipboardSecretKind) -> ClipboardSummary {
+        var amount: String?
+        switch entry.kind {
+        case .text:
+            let count = entry.text?.count ?? 0
+            amount = count == 1 ? "1 character" : "\(count) characters"
+        case .files:
+            let count = entry.fileURLs.count
+            amount = count == 1 ? "1 file" : "\(count) files"
+        case .image:
+            amount = "a picture"
+        }
+        return ClipboardSummary(flavor: .hidden, title: hiddenTitle, kind: [kind.label, amount].compactMap { $0 }.joined(separator: ", "))
     }
 
     private static func text(_ entry: ClipboardEntry) -> [ClipboardSummary] {

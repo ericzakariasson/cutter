@@ -16,11 +16,11 @@ import SwiftUI
 /// The drawing has a plain background; the panel's real surface cannot be drawn
 /// off-screen. Debug builds only:
 ///
-///     .build/debug/Cutter --snapshot-clipboard <file.png> [list | pinned | filter | selected | nothing | text | text-selected | picture | files | empty | ask | setting | denied]
+///     .build/debug/Cutter --snapshot-clipboard <file.png> [list | pinned | filter | selected | nothing | text | text-selected | picture | files | credentials | credential-preview | credential-revealed | credential-check | empty | ask | setting | denied]
 enum ClipboardPanelSnapshot {
     static func run(to path: String?, state: String?) -> Int32 {
         guard let path else {
-            print("usage: Cutter --snapshot-clipboard <file.png> [list | pinned | filter | selected | nothing | text | text-selected | picture | files | empty | ask | setting | denied]")
+            print("usage: Cutter --snapshot-clipboard <file.png> [list | pinned | filter | selected | nothing | text | text-selected | picture | files | credentials | credential-preview | credential-revealed | credential-check | empty | ask | setting | denied]")
             return 2
         }
         _ = NSApplication.shared
@@ -46,7 +46,7 @@ enum ClipboardPanelSnapshot {
         do {
             let state = state ?? "list"
             if !["empty", "ask", "setting", "denied"].contains(state) {
-                copySamples(to: pasteboard, end: end, recorder: recorder) { secondsAgo, app in
+                copySamples(to: pasteboard, end: end, recorder: recorder, withCredentials: state.hasPrefix("credential")) { secondsAgo, app in
                     clock = end.addingTimeInterval(-secondsAgo)
                     front = app
                 }
@@ -99,7 +99,62 @@ enum ClipboardPanelSnapshot {
             case "files":
                 model.selectedID = model.entries.first { $0.fileURLs.count > 1 }?.id
                 model.perform(.togglePreview)
+            case "credential-preview", "credential-revealed":
+                model.selectedID = model.entries.first { $0.secret == .apiKey }?.id
+                model.perform(.togglePreview)
+                if state == "credential-revealed" {
+                    model.perform(.toggleReveal)
+                }
             default: break
+            }
+
+            func draw() throws -> NSBitmapImageRep {
+                let view = NSHostingView(rootView: ClipboardHistoryView(
+                    model: model, thumbnails: thumbnails, opaqueBackground: true, now: end
+                ))
+                let window = NSWindow(
+                    contentRect: NSRect(origin: .zero, size: ClipboardHistoryView.size),
+                    styleMask: [.borderless],
+                    backing: .buffered,
+                    defer: false
+                )
+                window.contentView = view
+                view.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+                guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                window.contentView = nil
+                return bitmap
+            }
+
+            // The list with hidden rows above the preview of one of them, in one picture.
+            if state == "credential-check" {
+                let list = try draw()
+                model.selectedID = model.entries.first { $0.secret == .apiKey }?.id
+                model.perform(.togglePreview)
+                let preview = try draw()
+                let gap = 24
+                guard let both = NSBitmapImageRep(
+                    bitmapDataPlanes: nil, pixelsWide: list.pixelsWide, pixelsHigh: list.pixelsHigh + preview.pixelsHigh + gap,
+                    bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+                ), let context = NSGraphicsContext(bitmapImageRep: both) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = context
+                NSColor.gray.setFill()
+                NSRect(x: 0, y: 0, width: both.pixelsWide, height: both.pixelsHigh).fill()
+                list.draw(in: NSRect(x: 0, y: preview.pixelsHigh + gap, width: list.pixelsWide, height: list.pixelsHigh))
+                preview.draw(in: NSRect(x: 0, y: 0, width: preview.pixelsWide, height: preview.pixelsHigh))
+                NSGraphicsContext.restoreGraphicsState()
+                guard let data = both.representation(using: .png, properties: [:]) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                try data.write(to: URL(fileURLWithPath: path))
+                print("Wrote \(path): \(model.entries.count) made-up entries, \(model.entries.filter(\.isHidden).count) hidden, \(both.pixelsWide)x\(both.pixelsHigh) pixels")
+                return 0
             }
             let view = NSHostingView(rootView: ClipboardHistoryView(
                 model: model, thumbnails: thumbnails, opaqueBackground: true, now: end
@@ -138,6 +193,7 @@ enum ClipboardPanelSnapshot {
         to pasteboard: NSPasteboard,
         end: Date,
         recorder: ClipboardRecorder,
+        withCredentials: Bool = false,
         set: (_ secondsAgo: TimeInterval, _ app: String) -> Void
     ) {
         func copy(secondsAgo: TimeInterval, in app: String, _ write: () -> Void) {
@@ -187,6 +243,17 @@ enum ClipboardPanelSnapshot {
         copy(secondsAgo: 4, in: "com.apple.Notes") {
             text("Ask the made-up plumber about the estimate\nand whether Tuesday still works")
         }
+        guard withCredentials else {
+            return
+        }
+        // Made-up credentials, put together from pieces so that no line of this file
+        // holds anything shaped like a real one.
+        let filler = String(repeating: "Ab3dEf7h", count: 6)
+        copy(secondsAgo: 3, in: "com.apple.Terminal") { text(["sk", "-", "proj-", filler].joined()) }
+        copy(secondsAgo: 2, in: "com.apple.Safari") {
+            text(["postgres", "://", "made-up-user", ":", "m4de-up-w0rd", "@", "db.example.com", "/sample"].joined())
+        }
+        copy(secondsAgo: 1, in: "com.apple.TextEdit") { text(["DB_PASS", "WORD", "=", "m4de-up-w0rd"].joined()) }
     }
 }
 #endif

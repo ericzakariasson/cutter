@@ -39,6 +39,8 @@ final class ClipboardPanelModel: ObservableObject {
         case deleteWordBackward
         /// Select all of what is typed, or all of the text the preview shows.
         case selectAll
+        /// In the preview of a hidden entry: show it, or stop showing it.
+        case toggleReveal
         /// Escape: out of the preview, then out of the filter, then out of the panel.
         case escape
         case close
@@ -283,6 +285,10 @@ final class ClipboardPanelModel: ObservableObject {
             setQuery(actsOnWholeQuery ? "" : String(query.dropLast()))
         case .selectAll:
             selectAll()
+        case .toggleReveal:
+            if let preview, preview.isOfHiddenEntry, let entry = selectedEntry {
+                show(entry, revealed: !preview.isRevealed)
+            }
         case .deleteWordBackward:
             guard !actsOnWholeQuery else {
                 setQuery("")
@@ -370,6 +376,14 @@ final class ClipboardPanelModel: ObservableObject {
         environment.close()
     }
 
+    /// Hides an entry like a credential, or shows normally one that is hidden. A
+    /// preview of it starts over, without showing it.
+    func toggleHidden(_ entry: ClipboardEntry) {
+        followsNewest = false
+        deselect()
+        recorder.setHidden(!entry.isHidden, for: entry.id)
+    }
+
     func togglePin(_ entry: ClipboardEntry) {
         followsNewest = false
         deselect()
@@ -428,11 +442,15 @@ final class ClipboardPanelModel: ObservableObject {
 
     /// Shows an entry in full. Text and file names are there at once; a picture is
     /// read at a size that fills the panel off the main thread and follows.
-    func show(_ entry: ClipboardEntry) {
+    ///
+    /// A hidden entry opens without being shown. `revealed` shows it, for as long as
+    /// this preview of it lasts: selecting another entry, closing the preview or the
+    /// panel, and opening it again all start without.
+    func show(_ entry: ClipboardEntry, revealed: Bool = false) {
         followsNewest = false
         queryIsSelected = false
         selectedID = entry.id
-        var preview = ClipboardPreview(entry, row: details.row(for: entry))
+        var preview = ClipboardPreview(entry, row: details.row(for: entry), isRevealed: revealed)
         guard preview.needsPicture, let data = entry.image?.data else {
             self.preview = preview
             return
@@ -461,7 +479,8 @@ final class ClipboardPanelModel: ObservableObject {
             self.preview = nil
             return
         }
-        if entry.id != preview.id {
+        // Another entry, or the same one hidden or shown by hand meanwhile.
+        if entry.id != preview.id || entry.isHidden != preview.isOfHiddenEntry {
             show(entry)
         }
     }
@@ -519,6 +538,7 @@ final class ClipboardPanelModel: ObservableObject {
             }
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "a": return .selectAll
+            case "r": return isPreviewing ? .toggleReveal : nil
             case "c": return .copy
             case "w": return .close
             case "p": return .togglePin

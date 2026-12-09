@@ -39,9 +39,15 @@ public struct ClipboardEntry: Identifiable, Equatable, Codable, Sendable {
     public var source: String?
     /// Kept at the head of the history, and kept when the history is cleared.
     public var isPinned: Bool
+    /// The kind of credential this was recognised as when it was taken in, if any.
+    public var secret: ClipboardSecretKind?
+    /// The user's own word on whether to show it: hidden although nothing was
+    /// recognised, or shown although something was. Nil leaves it to what was recognised.
+    public var isHiddenByUser: Bool?
 
     public init(
-        id: UUID = UUID(), date: Date, kind: Kind, items: [[Representation]], source: String? = nil, isPinned: Bool = false
+        id: UUID = UUID(), date: Date, kind: Kind, items: [[Representation]], source: String? = nil, isPinned: Bool = false,
+        secret: ClipboardSecretKind? = nil, isHiddenByUser: Bool? = nil
     ) {
         self.id = id
         self.date = date
@@ -49,6 +55,20 @@ public struct ClipboardEntry: Identifiable, Equatable, Codable, Sendable {
         self.items = items
         self.source = source
         self.isPinned = isPinned
+        self.secret = secret
+        self.isHiddenByUser = isHiddenByUser
+    }
+
+    /// Whether what the entry holds is kept off the screen: a recognised credential,
+    /// unless the user said to show it, or anything the user said to hide. A hidden
+    /// entry is pasted like any other; only showing it and searching it differ.
+    public var isHidden: Bool {
+        isHiddenByUser ?? (secret != nil)
+    }
+
+    /// What a hidden entry is called in place of what it holds.
+    public var hiddenKind: ClipboardSecretKind? {
+        isHidden ? (secret ?? .secret) : nil
     }
 
     /// An entry encoded without saying whether it is pinned reads as not pinned.
@@ -62,6 +82,8 @@ public struct ClipboardEntry: Identifiable, Equatable, Codable, Sendable {
         items = try values.decode([[Representation]].self, forKey: .items)
         source = try values.decodeIfPresent(String.self, forKey: .source)
         isPinned = try values.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        secret = try values.decodeIfPresent(ClipboardSecretKind.self, forKey: .secret)
+        isHiddenByUser = try values.decodeIfPresent(Bool.self, forKey: .isHiddenByUser)
     }
 
     public var byteCount: Int {
@@ -290,6 +312,17 @@ public struct ClipboardHistory: Equatable, Codable, Sendable {
 
     public mutating func remove(id: ClipboardEntry.ID) {
         entries.removeAll { $0.id == id }
+    }
+
+    /// The user's word on whether an entry is shown. Returns whether there is such an
+    /// entry.
+    @discardableResult
+    public mutating func setHidden(_ hidden: Bool, id: ClipboardEntry.ID) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        entries[index].isHiddenByUser = hidden
+        return true
     }
 
     /// Forgets everything that is not pinned.
