@@ -407,7 +407,7 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
         #expect(command(8, "c") == nil)
         #expect(command(8, "c", [.command, .shift]) == nil)
         #expect(command(8, "c", [.control]) == nil)
-        #expect(command(KeyCode.space, " ") == nil)
+        #expect(command(KeyCode.space, " ", [.shift]) == nil)
         #expect(command(KeyCode.tab, "\t") == nil)
         #expect(command(KeyCode.returnKey, "\r", [.option]) == nil)
         // The panel's own shortcut, ⌃⌘S, must reach the global shortcut and close it. So
@@ -782,6 +782,9 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
     }
 }
 
+/// On the main thread, as the app's copying is: AppKit's pasteboards are not made to be
+/// used from several threads at once, and off it one of these tests crashed now and then.
+@MainActor
 @Suite struct ScreenshotClipboardTests {
     /// A pasteboard of the test's own; the real clipboard is never touched.
     private func pasteboard() -> NSPasteboard {

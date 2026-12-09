@@ -23,7 +23,14 @@ final class ScreenshotBrowserModel: ObservableObject {
         case edit
         case open
         case copy
+        /// Read the text in the picture and copy it.
+        case copyText
         case reveal
+        /// Move the file to the Trash.
+        case trash
+        /// Show the selected screenshot at full size in place of the grid, or go back.
+        case togglePreview
+        /// Leave the full-size view if it is up, and close the panel otherwise.
         case close
     }
 
@@ -51,6 +58,18 @@ final class ScreenshotBrowserModel: ObservableObject {
         /// Opens the picture for marking up. Set by the panel's controller.
         var edit: (URL) -> Void = { NSWorkspace.shared.open($0) }
         var copy: (URL) -> Void = { ScreenshotClipboard.copy($0) }
+        /// Reads the text in a picture, on this Mac. Takes a moment; runs in the background.
+        var recognizeText: (URL) throws -> String = { try TextRecognizer.text(in: $0) }
+        var copyText: (String) -> Void = { ScreenshotClipboard.copy(text: $0) }
+        /// Moves the file to the Trash, from where it can be put back. Never deletes it.
+        var trash: (URL) throws -> Void = { try ScreenshotTrash.move($0) }
+        /// Runs something on the main thread a little later: a status line going away.
+        var after: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+        var now: () -> Date = { Date() }
+        /// Outcomes, counts and times; never a name, a path or any text that was read.
+        var log: (String) -> Void = { NSLog("Cutter: screenshots: %@", $0) }
         var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         var close: () -> Void = {}
         /// A screenshot is being dragged out of the panel.
@@ -60,6 +79,8 @@ final class ScreenshotBrowserModel: ObservableObject {
     /// How many screenshots the panel lists.
     static let limit = 30
     static let columns = 5
+    /// How long a word about what was just done stays in the footer.
+    static let statusDuration: TimeInterval = 2
 
     @Published private(set) var state: State = .loading
     @Published private(set) var screenshots: [Screenshot] = []
@@ -67,11 +88,18 @@ final class ScreenshotBrowserModel: ObservableObject {
     @Published var selection: Int?
     /// Goes up when a file's contents have changed, so that its thumbnail is made again.
     @Published private(set) var picturesVersion = 0
+    /// A word in the footer about what was just done: "Copied text", "No text found".
+    @Published private(set) var status: String?
+    /// Whether the selected screenshot is shown at full size in place of the grid.
+    @Published private(set) var isPreviewing = false
+    /// Whether the text of a picture is being read right now.
+    @Published private(set) var isReadingText = false
 
     var environment: Environment
     /// Called on the main thread after each look into the folder that worked.
     var onListed: (() -> Void)?
     private var generation = 0
+    private var statusNumber = 0
 
     init(environment: Environment = Environment()) {
         self.environment = environment
@@ -149,10 +177,24 @@ final class ScreenshotBrowserModel: ObservableObject {
             act(on: selectedScreenshot, environment.open)
         case .copy:
             act(on: selectedScreenshot, environment.copy)
+        case .copyText:
+            if let screenshot = selectedScreenshot {
+                copyText(of: screenshot)
+            }
         case .reveal:
             act(on: selectedScreenshot, environment.reveal)
+        case .trash:
+            if let screenshot = selectedScreenshot {
+                trash(screenshot)
+            }
+        case .togglePreview:
+            isPreviewing = !isPreviewing && selectedScreenshot != nil
         case .close:
-            environment.close()
+            if isPreviewing {
+                isPreviewing = false
+            } else {
+                environment.close()
+            }
         }
     }
 
@@ -180,6 +222,94 @@ final class ScreenshotBrowserModel: ObservableObject {
     /// A file shown here has new contents.
     func picturesChanged() {
         picturesVersion += 1
+    }
+
+    /// The panel is being shown anew: nothing is left over from the last time.
+    func beginSession() {
+        isPreviewing = false
+        statusNumber += 1
+        status = nil
+    }
+
+    /// Reads the text in a screenshot and copies it. The panel stays open, and its
+    /// footer says how it went. A recording has no text to read.
+    func copyText(of screenshot: Screenshot) {
+        guard !screenshot.isRecording else {
+            show(status: "No text in a recording")
+            return
+        }
+        guard !isReadingText else {
+            return
+        }
+        isReadingText = true
+        show(status: "Reading text…", lasting: false)
+        let environment = self.environment
+        let began = environment.now()
+        environment.inBackground { [weak self] in
+            let result = Result { try environment.recognizeText(screenshot.url) }
+            environment.onMain {
+                let milliseconds = Int((environment.now().timeIntervalSince(began) * 1000).rounded())
+                self?.isReadingText = false
+                switch result {
+                case .success(let text) where !text.isEmpty:
+                    environment.copyText(text)
+                    environment.log("text copied: \(TextRecognizer.lineCount(of: text)) line(s), read in \(milliseconds) ms")
+                    self?.show(status: "Copied text")
+                case .success:
+                    environment.log("text: none found, read in \(milliseconds) ms")
+                    self?.show(status: "No text found")
+                case .failure(let error):
+                    environment.log("text: could not be read (\((error as NSError).domain) \((error as NSError).code))")
+                    self?.show(status: "Could not read the text")
+                }
+            }
+        }
+    }
+
+    /// Moves a screenshot or recording to the Trash. It leaves the list at once, and
+    /// the one that takes its place is selected, as in Finder.
+    func trash(_ screenshot: Screenshot) {
+        guard let index = screenshots.firstIndex(of: screenshot) else {
+            return
+        }
+        do {
+            try environment.trash(screenshot.url)
+        } catch {
+            environment.log("not moved to the Trash (\((error as NSError).domain) \((error as NSError).code))")
+            show(status: "Could not move to the Trash")
+            return
+        }
+        environment.log("moved to the Trash: 1 \(screenshot.isRecording ? "recording" : "screenshot")")
+        let selected = selectedScreenshot
+        screenshots.remove(at: index)
+        if let selected, selected != screenshot, let stillThere = screenshots.firstIndex(of: selected) {
+            selection = stillThere
+        } else {
+            selection = screenshots.isEmpty ? nil : min(index, screenshots.count - 1)
+        }
+        if screenshots.isEmpty {
+            state = .empty
+            isPreviewing = false
+        }
+        show(status: "Moved to Trash")
+        // The folder is looked at again: with one gone, an older one may now be listed.
+        refresh()
+    }
+
+    /// Puts a word in the footer. It goes away by itself, unless something is under way
+    /// that ends with a word of its own.
+    private func show(status: String, lasting: Bool = true) {
+        statusNumber += 1
+        let number = statusNumber
+        self.status = status
+        guard lasting else {
+            return
+        }
+        environment.after(Self.statusDuration) { [weak self] in
+            if let self, self.statusNumber == number {
+                self.status = nil
+            }
+        }
     }
 
     func copy(_ screenshot: Screenshot) {
@@ -225,6 +355,8 @@ final class ScreenshotBrowserModel: ObservableObject {
         case ([], KeyCode.returnKey), ([], KeyCode.keypadEnter): return .open
         case ([.command], KeyCode.returnKey), ([.command], KeyCode.keypadEnter): return .reveal
         case ([], KeyCode.escape): return .close
+        case ([], KeyCode.space): return .togglePreview
+        case ([.command], KeyCode.delete): return .trash
         default: break
         }
         guard modifiers == [.command] else {
@@ -233,6 +365,7 @@ final class ScreenshotBrowserModel: ObservableObject {
         switch character {
         case "e": return .edit
         case "c": return .copy
+        case "t": return .copyText
         case "r": return .reveal
         case "o": return .open
         case "w": return .close
@@ -272,5 +405,19 @@ enum ScreenshotClipboard {
         }
         pasteboard.clearContents()
         pasteboard.writeObjects([item])
+    }
+
+    /// Puts text on the clipboard: what was read in a picture.
+    static func copy(text: String, to pasteboard: NSPasteboard = .general) {
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+}
+
+/// Moves a screenshot to the Trash, as Finder's Move to Trash does: the file can be put
+/// back from there. Nothing here deletes a file.
+enum ScreenshotTrash {
+    static func move(_ file: URL, using fileManager: FileManager = .default) throws {
+        try fileManager.trashItem(at: file, resultingItemURL: nil)
     }
 }

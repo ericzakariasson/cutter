@@ -1,6 +1,6 @@
 # Cutter
 
-A macOS menu bar app that moves and resizes the focused window with global keyboard shortcuts. Other shortcuts show your most recent screenshots, open the emoji picker, and bring up what you copied lately.
+A macOS menu bar app that moves and resizes the focused window with global keyboard shortcuts. Other shortcuts show your most recent screenshots, open the emoji picker, and bring up what you copied lately. Two more actions, without a shortcut until you give them one, copy the text in a part of the screen and capture a part of it straight into Markup.
 
 ![Animation of Cutter's default shortcuts. On two displays, one above the other, a window takes the left half of the lower display with ⌃⌘←, the right half with ⌃⌘→ and the whole visible area with ⌃⌘↩, then moves to the display above with ⌃⌘↑ and back down with ⌃⌘↓.](docs/demo.gif)
 
@@ -19,6 +19,8 @@ The animation is drawn by `./scripts/make-demo.sh` from the app's own placement 
 | Show Recent Screenshots | ⌃⌘S |
 | Show Emoji & Symbols (the macOS emoji picker, in the app you are typing in) | ⌃⌘E |
 | Show Clipboard History (what you copied lately, to paste again) | ⌃⌘V |
+| Copy Text from Screen Region (select a part of the screen; the text in it is copied) | none |
+| Capture and Mark Up (select a part of the screen; it is saved as a screenshot and opens in Markup) | none |
 
 Every shortcut can be changed or removed in the settings window. With several displays, a placement applies to the display the window is on.
 
@@ -40,9 +42,12 @@ Move to Previous Display and Move to Next Display send the focused window to ano
 | In the panel | Keyboard | Mouse |
 | --- | --- | --- |
 | Choose a screenshot | Arrow keys, Home, End | Click |
+| See it at full size | Space; Space or Esc goes back | Click the picture to go back |
 | Draw on it or crop it | ⌘E | Double-click, the Markup button, or right-click > Markup |
 | Open it in its app | ↩ | The Open button, or right-click > Open |
 | Copy it to the clipboard | ⌘C | The Copy button, or right-click > Copy |
+| Copy the text in it | ⌘T | The Copy Text button, or right-click > Copy Text |
+| Move it to the Trash | ⌘⌫ | Right-click > Move to Trash |
 | Show it in Finder | ⌘↩ or ⌘R | The Show in Finder button, or right-click |
 | Use it in another app | | Drag the thumbnail there |
 
@@ -50,15 +55,35 @@ The panel has the keyboard while it is open and gives it back when it closes. It
 
 **Markup.** Double-clicking a screenshot opens it in macOS's own Markup editor, the one behind the screenshot thumbnail, Quick Look and Mail: pen, shapes, arrows, text and crop. Cutter shows the screenshot in a window and Markup opens on it. Done saves the edited picture over the screenshot file, as macOS does when you mark up a screenshot from its thumbnail: same name, same format, same place in the list. There is no copy of the original, so keep one yourself if you may want it back. Cancel leaves the file as it was. Either way the panel comes back afterwards with that screenshot selected, so an edit ends where it began. The window also has an Open in Preview button, where the same tools are in the Markup toolbar. A screen recording cannot be drawn on; double-clicking it opens it in its app, where it can be trimmed.
 
+**Done and copy.** Done and Cancel are the Markup editor's own buttons, and Cutter cannot add one beside them. Hold ⇧ while choosing Done instead: the edit is saved, the saved picture is copied, and the panel does not come back, so the app you came from is ready for a paste. The title bar of the picture window says so. That window also has a Done & Copy button (⌘↩), which copies the picture as the file has it and closes; it is for when the editor is not up, and while the editor is up it copies nothing and says to use Done. When an edit cannot be saved, or the editor does not open, the window stays and says so in a line above its buttons; the file is left as it was.
+
+**Full size.** Space shows the selected screenshot in place of the grid, at its own size or as large as the panel has room for, with no animation asked for. A recording shows as its first frame with its length; it does not play there. The arrows move to the next one, and ⌘E, ↩, ⌘C, ⌘T and ⌘⌫ act on what is shown. Space or Esc goes back to the grid with the same screenshot selected; Esc closes the panel only from the grid. A screenshot is shown at half its pixel size on a Retina display, which is its size on the screen it was taken from if that was a Retina display too.
+
+**Copy Text.** ⌘T reads the text in the selected screenshot and copies it, one line of the picture to a line. The reading is done by the text recognition that is part of macOS (Vision), on your Mac: nothing is sent anywhere and nothing is installed. It takes from a moment to a few seconds, and the footer says Reading text…, then Copied text or No text found, and the panel stays open. A recording is not read. How well it reads depends on the picture; small or stylised text can come out wrong or not at all.
+
+**Move to Trash.** ⌘⌫ moves the selected screenshot or recording to the Trash, where it can be put back from. Cutter never deletes one. It leaves the grid at once, the next one is selected, and the panel stays open. There is no question first, as there is none in Finder.
+
 - **How it looks.** On macOS 26 the panel is a sheet of the system's Liquid Glass; on macOS 13 to 15 it uses the standard blurred material. The selected screenshot is marked the way Finder marks a selected icon, in your accent colour.
 - **Where it looks.** In the folder macOS saves screenshots to: the one chosen under Options in the Screenshot toolbar (⇧⌘5), or the Desktop when none was chosen. The panel does not name the folder while it lists screenshots; Show in Finder shows where one is. The folder is named in the message shown when it holds no screenshot, and in the one shown when Cutter may not read it.
-- **What the panel shows.** The thumbnails with their dates, and below them the buttons and the number of items. It has no title.
+- **What the panel shows.** The thumbnails with their dates, and below them the buttons and the number of items, which gives way for two seconds to a word about what was just done. It has no title.
 - **What counts as a screenshot.** A picture that macOS marked as a screenshot when it saved it, whatever the file is called now, or one whose name starts with "Screenshot" (in English or in your Mac's language) or with your own screenshot name prefix.
-- **What counts as a recording.** A `.mov` or `.mp4` that macOS marked as a screen capture, or one whose name starts with "Screen Recording". Recordings have a play badge. Other movies in the folder are not shown, and neither are screenshots or recordings moved out of it.
+- **What counts as a recording.** A `.mov` or `.mp4` that macOS marked as a screen capture, or one whose name starts with "Screen Recording". Recordings have a play badge and, in the corner of the thumbnail, how long they run (0:14, 1:05). Other movies in the folder are not shown, and neither are screenshots or recordings moved out of it.
 - **How many.** The newest 30.
 - **When it reads the folder.** Each time the panel opens, and again while it is open whenever something lands in the folder. Never while the panel is closed.
 - **A screenshot you have just taken.** With the corner preview on, macOS saves a screenshot only when the preview has gone, about five seconds after you took it. Until then there is no file for Cutter to show. If the panel is open at that moment, the screenshot appears at the top by itself. To have screenshots saved at once, switch off Show Floating Thumbnail under Options in the Screenshot toolbar (⇧⌘5).
-- **Permission.** If the folder is the Desktop, Documents or Downloads, macOS asks once, the first time the panel opens, whether Cutter may access files there. The panel closes while the question is up; open it again after answering. Cutter reads the screenshots to show them, and changes a file only when you press Done in Markup. Without the permission the panel says so; it can be given later under System Settings > Privacy & Security > Files and Folders. This feature does not need Accessibility access.
+- **Permission.** If the folder is the Desktop, Documents or Downloads, macOS asks once, the first time the panel opens, whether Cutter may access files there. The panel closes while the question is up; open it again after answering. Cutter reads the screenshots to show them, changes a file only when you press Done in Markup, and moves one to the Trash only when you ask. Without the permission the panel says so; it can be given later under System Settings > Privacy & Security > Files and Folders. This feature does not need Accessibility access.
+- **Not yet seen on a screen.** The full-size view, Copy Text, Move to Trash, the length on recordings, and the words and the button in the Markup window are covered by tests and by off-screen drawings with made-up pictures; the text recognition is run for real on pictures of made-up text. Not tried: the keys as the panel receives them, how the full-size view looks on the panel's glass, the real Trash, and ⇧ held on the editor's Done.
+
+## Text and captures from a part of the screen
+
+Two actions begin with macOS's own selection, the crosshair of ⇧⌘4: drag over a part of the screen, or press Esc to cancel. They are in the menu and have no shortcut until you give them one in Settings. Neither needs Accessibility access.
+
+- **Copy Text from Screen Region** copies the text in what you selected. The selection is captured by macOS's screenshot tool (`screencapture -i -x`) into a file in a temporary folder of its own that only you can read. The text is read on your Mac, as for Copy Text above, and the folder is removed as soon as it has been read, as it is when you cancel or anything fails. Nothing is saved to your screenshots and nothing leaves the Mac. A beep says that no text was found or that reading failed; nothing on screen says that text was copied.
+- **Capture and Mark Up** saves what you selected where macOS saves your screenshots, under a name like theirs (`Screenshot 2026-12-08 at 16.58.03.png`, with your own screenshot name if you set one), and opens it in Markup at once. Done leads to the screenshots panel with it selected, and ⇧ with Done copies it, as described above. Cancelling the selection saves nothing. Cancelling in Markup keeps the screenshot as it was captured.
+- **One at a time.** While a selection is on screen, asking for another does nothing.
+- **Permission.** The capturing is done by macOS's screenshot tool on Cutter's behalf, and macOS can ask for Screen Recording access for Cutter the first time. Without it the tool captures nothing useful.
+- **The log** has outcomes, the number of lines and how long reading took. The text that was read is never in it, and neither is a file's name or path.
+- **Not yet seen on a screen.** Neither action has been run for real: tests put a made-up picture where the screenshot tool would write one. Not tried: the crosshair coming up from a shortcut or the menu, what macOS asks about Screen Recording, and Markup opening on a fresh capture.
 
 ## Emoji picker
 

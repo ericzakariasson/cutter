@@ -49,6 +49,12 @@ final class ScreenshotPanelController: KeyboardPanelController {
         }
     }
 
+    /// Opens a screenshot in Markup without the panel having been up: one that was
+    /// captured a moment ago. Done leads to the panel, with it selected, as ever.
+    func markUp(_ file: URL) {
+        markup.edit(file)
+    }
+
     override func open() {
         show()
     }
@@ -69,6 +75,7 @@ final class ScreenshotPanelController: KeyboardPanelController {
     func show(selecting file: URL? = nil) {
         // The screenshots are read here and nowhere else, so that the first use of the
         // panel is the moment macOS asks whether Cutter may read the folder.
+        model.beginSession()
         model.reload(selecting: file)
 
         present()

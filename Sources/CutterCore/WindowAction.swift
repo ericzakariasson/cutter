@@ -1,7 +1,8 @@
 import Foundation
 
 /// Everything Cutter does on a shortcut: the placements and moves of the focused window,
-/// showing the recent screenshots, opening the emoji picker, and showing what was copied.
+/// showing the recent screenshots, opening the emoji picker, showing what was copied,
+/// reading the text of a part of the screen, and capturing a part of it to mark up.
 ///
 /// To add a placement: add a case, give it a `title`, and return its `UnitRect` from `behavior`.
 /// The settings window, the menu and the shortcut storage pick it up from `allCases`, in
@@ -22,6 +23,8 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
     case recentScreenshots
     case emojiAndSymbols
     case clipboardHistory
+    case ocrScreenRegion
+    case captureAndMarkUp
 
     public enum Behavior: Equatable, Sendable {
         /// Move and resize the window to this part of its screen's visible area.
@@ -36,6 +39,11 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
         case showEmojiAndSymbols
         /// Show the panel with what was copied lately.
         case showClipboardHistory
+        /// Let the user select a part of the screen, and copy the text that is in it.
+        case copyTextFromScreenRegion
+        /// Let the user select a part of the screen, save it as a screenshot, and open
+        /// it for marking up.
+        case captureAndMarkUp
     }
 
     public var title: String {
@@ -56,6 +64,8 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
         // The name macOS gives it in its Input menu; the Edit menu says "Emoji & Symbols".
         case .emojiAndSymbols: return "Show Emoji & Symbols"
         case .clipboardHistory: return "Show Clipboard History"
+        case .ocrScreenRegion: return "Copy Text from Screen Region"
+        case .captureAndMarkUp: return "Capture and Mark Up"
         }
     }
 
@@ -76,6 +86,8 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
         case .recentScreenshots: return .showRecentScreenshots
         case .emojiAndSymbols: return .showEmojiAndSymbols
         case .clipboardHistory: return .showClipboardHistory
+        case .ocrScreenRegion: return .copyTextFromScreenRegion
+        case .captureAndMarkUp: return .captureAndMarkUp
         }
     }
 
@@ -83,9 +95,11 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
     /// Showing the screenshots does not. Neither does the emoji picker: it has a way
     /// that works without, and uses the better one when access is there. The clipboard
     /// history shows without it too; only pasting from it into another app takes it.
+    /// The two captures are macOS's own screenshot tool at work, which asks for what
+    /// it needs itself.
     public var needsAccessibility: Bool {
         switch behavior {
-        case .showRecentScreenshots, .showEmojiAndSymbols, .showClipboardHistory:
+        case .showRecentScreenshots, .showEmojiAndSymbols, .showClipboardHistory, .copyTextFromScreenRegion, .captureAndMarkUp:
             return false
         case .place, .moveToDisplay, .toggleFullScreen:
             return true

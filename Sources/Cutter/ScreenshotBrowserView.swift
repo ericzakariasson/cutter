@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import CutterCore
 import ImageIO
@@ -5,9 +6,11 @@ import QuickLookThumbnailing
 import SwiftUI
 
 /// Small versions of the screenshots, made off the main thread and kept while the panel
-/// is in use.
+/// is in use, and with them how long each recording runs.
 final class ThumbnailStore {
     private let cache = NSCache<NSString, NSImage>()
+    private let durations = NSCache<NSString, NSString>()
+    private let pixelSizes = NSCache<NSString, NSValue>()
 
     /// Longest side in pixels: twice the cell's width, for Retina screens.
     static let pixelSize = 2 * Int(ScreenshotBrowserView.cellWidth)
@@ -25,13 +28,73 @@ final class ThumbnailStore {
             return nil
         }
         cache.setObject(image, forKey: key(screenshot))
+        // How large the picture itself is, from the file's header, for showing it at
+        // full size later without first having to read all of it.
+        if !screenshot.isRecording, let size = ScreenshotFile.pixelSize(of: screenshot.url) {
+            pixelSizes.setObject(NSValue(size: NSSize(width: size.width, height: size.height)), forKey: key(screenshot))
+        }
         return image
+    }
+
+    /// The picture's or recording's own size in pixels, if that is known already.
+    func cachedPixelSize(_ screenshot: Screenshot) -> CGSize? {
+        pixelSizes.object(forKey: key(screenshot))?.sizeValue
     }
 
     /// Drops everything kept, after a file's contents have changed. The thumbnails are
     /// made again the next time the panel shows them.
     func forgetEverything() {
         cache.removeAllObjects()
+        durations.removeAllObjects()
+        pixelSizes.removeAllObjects()
+    }
+
+    /// How long a recording runs, as its thumbnail says it, if that is known already.
+    func cachedDuration(_ screenshot: Screenshot) -> String? {
+        durations.object(forKey: key(screenshot)) as String?
+    }
+
+    /// Asks the recording how long it runs, and with that how large its picture is.
+    /// The file is read by AVFoundation on its own threads and nothing waits for it:
+    /// the answer comes when it is there. Nil for a picture and for a file that does
+    /// not say.
+    func loadDuration(_ screenshot: Screenshot) async -> String? {
+        if let label = cachedDuration(screenshot) {
+            return label
+        }
+        guard screenshot.isRecording else {
+            return nil
+        }
+        let asset = AVURLAsset(url: screenshot.url)
+        guard let duration = try? await asset.load(.duration),
+              let label = RecordingDuration.label(seconds: CMTimeGetSeconds(duration))
+        else {
+            return nil
+        }
+        durations.setObject(label as NSString, forKey: key(screenshot))
+        if let track = try? await asset.loadTracks(withMediaType: .video).first,
+           let (size, transform) = try? await track.load(.naturalSize, .preferredTransform) {
+            // As it plays: a recording can be stored turned on its side.
+            let shown = CGRect(origin: .zero, size: size).applying(transform).standardized.size
+            pixelSizes.setObject(NSValue(size: shown), forKey: key(screenshot))
+        }
+        return label
+    }
+
+    /// The picture at its own size, or a frame of a recording at the recording's size.
+    /// Reads the whole file; call it off the main thread.
+    static func fullSize(of screenshot: Screenshot) async -> CGImage? {
+        if screenshot.isRecording {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: screenshot.url))
+            generator.appliesPreferredTrackTransform = true
+            return try? await generator.image(at: .zero).image
+        }
+        if let source = CGImageSourceCreateWithURL(screenshot.url as CFURL, nil),
+           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+            return image
+        }
+        // ImageIO does not read PDFs, which the screenshot tool can be set to write.
+        return NSImage(contentsOf: screenshot.url)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
     private func key(_ screenshot: Screenshot) -> NSString {
@@ -126,7 +189,18 @@ struct ScreenshotBrowserView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         case .loaded:
-            grid
+            // The full-size view takes the grid's place, and the grid is gone while it
+            // is up: nothing in it can be clicked or dragged from under the picture.
+            if model.isPreviewing, let screenshot = model.selectedScreenshot {
+                ScreenshotPreview(screenshot: screenshot, thumbnails: thumbnails, version: model.picturesVersion)
+                    .padding(Self.padding)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        model.perform(.togglePreview)
+                    }
+            } else {
+                grid
+            }
         case .empty:
             UnavailableMessage(
                 symbol: "photo.on.rectangle.angled",
@@ -189,6 +263,11 @@ struct ScreenshotBrowserView: View {
                             Button("Open") { model.open(screenshot) }
                             Button("Copy") { model.copy(screenshot) }
                             Button("Show in Finder") { model.reveal(screenshot) }
+                            if !screenshot.isRecording {
+                                Button("Copy Text") { model.copyText(of: screenshot) }
+                            }
+                            Divider()
+                            Button("Move to Trash") { model.trash(screenshot) }
                         }
                     }
                 }
@@ -202,11 +281,18 @@ struct ScreenshotBrowserView: View {
                     proxy.scrollTo(selected)
                 }
             }
+            .onAppear {
+                // Back from the full-size view, the grid shows what is selected.
+                if let selected = model.selectedScreenshot?.url {
+                    proxy.scrollTo(selected)
+                }
+            }
         }
     }
 
-    /// The three things to do with the selected screenshot, as ordinary buttons with
-    /// their keys beside the titles.
+    /// What to do with the selected screenshot, as ordinary buttons with their keys
+    /// beside the titles. At the other end, a word about what was just done, or how
+    /// many are listed.
     private var footer: some View {
         HStack(spacing: 8) {
             actionButton("Markup", keys: "⌘E", help: "Draw on it or crop it") { model.perform(.edit) }
@@ -214,8 +300,15 @@ struct ScreenshotBrowserView: View {
             actionButton("Open", keys: "↩", help: "Open in the default app") { model.perform(.open) }
             actionButton("Copy", keys: "⌘C", help: "Copy to the clipboard") { model.perform(.copy) }
             actionButton("Show in Finder", keys: "⌘↩", help: "Show the file in Finder") { model.perform(.reveal) }
+            actionButton("Copy Text", keys: "⌘T", help: "Read the text in the picture on this Mac and copy it") { model.perform(.copyText) }
+                .disabled((model.selectedScreenshot?.isRecording ?? true) || model.isReadingText)
             Spacer()
-            if model.state == .loaded {
+            if let status = model.status {
+                Text(status)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.updatesFrequently)
+            } else if model.state == .loaded {
                 Text(Self.countLabel(model.screenshots.count))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -301,6 +394,108 @@ struct UnavailableMessage: View {
     }
 }
 
+/// How long a recording runs, small, in digits that all take the same width.
+struct DurationPill: View {
+    let label: String
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.weight(.medium).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(.black.opacity(0.6)))
+            .accessibilityHidden(true)
+    }
+}
+
+/// The selected screenshot at full size, or as large as the panel has room for. A
+/// recording shows as its first frame, with how long it runs. The small picture stands
+/// in, at the size the full one will have, until the full one has been read.
+struct ScreenshotPreview: View {
+    let screenshot: Screenshot
+    let thumbnails: ThumbnailStore
+    let version: Int
+
+    @State private var loaded: (screenshot: Screenshot, version: Int, image: NSImage)?
+    @State private var duration: String?
+
+    /// Pixels to the point: a screenshot is taken to come from a screen like this one.
+    private static var scale: CGFloat {
+        max(NSScreen.main?.backingScaleFactor ?? 2, 1)
+    }
+
+    /// The full picture once it is read, and until then the small one.
+    private var image: NSImage? {
+        if let loaded, loaded.screenshot == screenshot, loaded.version == version {
+            return loaded.image
+        }
+        return thumbnails.cached(screenshot)
+    }
+
+    /// The picture's own size in points, which it is never drawn larger than: a small
+    /// one stays small and sharp. Nil while that is not known.
+    private var ownSize: CGSize? {
+        if let loaded, loaded.screenshot == screenshot, loaded.version == version {
+            return loaded.image.size
+        }
+        return thumbnails.cachedPixelSize(screenshot).map {
+            CGSize(width: $0.width / Self.scale, height: $0.height / Self.scale)
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: ownSize?.width, maxHeight: ownSize?.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(.separator, lineWidth: 0.5)
+                    )
+                    .overlay(alignment: .bottomTrailing) {
+                        if let duration = thumbnails.cachedDuration(screenshot) ?? duration {
+                            DurationPill(label: duration)
+                                .padding(8)
+                        }
+                    }
+                    .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+            }
+            if screenshot.isRecording {
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 56))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.45))
+                    .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: PreviewKey(screenshot: screenshot, version: version)) {
+            let screenshot = self.screenshot
+            let version = self.version
+            duration = await thumbnails.loadDuration(screenshot)
+            // Read on a thread of its own: a full-size screenshot takes a moment.
+            let picture = await Task.detached(priority: .userInitiated) {
+                await ThumbnailStore.fullSize(of: screenshot)
+            }.value
+            if let picture, !Task.isCancelled {
+                let size = NSSize(width: CGFloat(picture.width) / Self.scale, height: CGFloat(picture.height) / Self.scale)
+                loaded = (screenshot, version, NSImage(cgImage: picture, size: size))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(screenshot.isRecording ? "Screen recording" : "Screenshot") at full size")
+    }
+
+    private struct PreviewKey: Equatable {
+        let screenshot: Screenshot
+        let version: Int
+    }
+}
+
 /// One screenshot: the picture, and under it when it was taken.
 ///
 /// Selection looks as it does in Finder's icon view: a quiet fill behind the picture and
@@ -314,6 +509,7 @@ private struct ScreenshotCell: View {
     let version: Int
 
     @State private var image: NSImage?
+    @State private var duration: String?
     @State private var isHovered = false
 
     var body: some View {
@@ -331,6 +527,13 @@ private struct ScreenshotCell: View {
                             RoundedRectangle(cornerRadius: 5, style: .continuous)
                                 .strokeBorder(.separator, lineWidth: 0.5)
                         )
+                        .overlay(alignment: .bottomTrailing) {
+                            // How long a recording runs, in the corner of its picture.
+                            if let duration = thumbnails.cachedDuration(screenshot) ?? duration {
+                                DurationPill(label: duration)
+                                    .padding(4)
+                            }
+                        }
                         .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
                         .padding(9)
                 }
@@ -372,6 +575,10 @@ private struct ScreenshotCell: View {
         .onChange(of: screenshot) { _ in
             // The same file with another date is another picture.
             loadThumbnail()
+        }
+        .task(id: screenshot) {
+            // AVFoundation reads the file on threads of its own; nothing waits here.
+            duration = await thumbnails.loadDuration(screenshot)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(screenshot.isRecording ? "Screen recording" : "Screenshot"), \(Self.caption(for: screenshot.date))")

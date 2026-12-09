@@ -20,6 +20,8 @@ extension WindowAction {
         case .recentScreenshots: return "photo.on.rectangle.angled"
         case .emojiAndSymbols: return "face.smiling"
         case .clipboardHistory: return "list.clipboard"
+        case .ocrScreenRegion: return "text.viewfinder"
+        case .captureAndMarkUp: return "pencil.tip.crop.circle"
         }
     }
 }

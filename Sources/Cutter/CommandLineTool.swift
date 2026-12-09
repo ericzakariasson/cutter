@@ -28,7 +28,7 @@ enum CommandLineTool {
         case "--snapshot-screenshots":
             return ScreenshotPanelSnapshot.run(to: arguments.dropFirst().first, state: arguments.dropFirst(2).first)
         case "--snapshot-markup":
-            return snapshotMarkupWindow(to: arguments.dropFirst().first)
+            return snapshotMarkupWindow(to: arguments.dropFirst().first, state: arguments.dropFirst(2).first)
         case "--snapshot-clipboard":
             return ClipboardPanelSnapshot.run(to: arguments.dropFirst().first, state: arguments.dropFirst(2).first)
         #endif
@@ -128,10 +128,11 @@ enum CommandLineTool {
     }
 
     /// Draws the window a screenshot is shown in for Markup, with a made-up picture and
-    /// without showing it. The editor itself is the system's and is not started.
-    private static func snapshotMarkupWindow(to path: String?) -> Int32 {
+    /// without showing it. The editor itself is the system's and is not started. With
+    /// `notice`, the window says that an edit could not be saved.
+    private static func snapshotMarkupWindow(to path: String?, state: String? = nil) -> Int32 {
         guard let path else {
-            print("usage: Cutter --snapshot-markup <file.png>")
+            print("usage: Cutter --snapshot-markup <file.png> [notice]")
             return 2
         }
         _ = NSApplication.shared
@@ -141,7 +142,12 @@ enum CommandLineTool {
             NSBezierPath(roundedRect: bounds.insetBy(dx: 150, dy: 110), xRadius: 12, yRadius: 12).fill()
             return true
         }
-        let window = ScreenshotMarkupController().makeWindow(for: picture)
+        let controller = ScreenshotMarkupController()
+        let window = controller.makeWindow(for: picture)
+        if state == "notice" {
+            // Nothing came back from the editor: nothing is written anywhere.
+            controller.save(nil, to: URL(fileURLWithPath: "/samples/Sample.png"))
+        }
         do {
             try snapshot(window, to: path)
             return 0

@@ -10,13 +10,16 @@ import SwiftUI
 /// blur, takes its look from what is behind the window and cannot be drawn off-screen.
 /// Debug builds only:
 ///
-///     .build/debug/Cutter --snapshot-screenshots <file.png> [list | empty]
+///     .build/debug/Cutter --snapshot-screenshots <file.png> [list | empty | preview | recording | status]
 ///
-/// `empty` draws the panel as it is when the folder holds no screenshot.
+/// `empty` draws the panel as it is when the folder holds no screenshot, `preview` with
+/// a picture at full size, `recording` with a recording at full size, and `status`
+/// with the footer saying that text was copied. Nothing is copied and no text is read:
+/// the clipboard is not touched.
 enum ScreenshotPanelSnapshot {
     static func run(to path: String?, state: String? = nil) -> Int32 {
         guard let path else {
-            print("usage: Cutter --snapshot-screenshots <file.png> [list | empty]")
+            print("usage: Cutter --snapshot-screenshots <file.png> [list | empty | preview | recording | status]")
             return 2
         }
         _ = NSApplication.shared
@@ -36,13 +39,44 @@ enum ScreenshotPanelSnapshot {
             environment.location = { (folder, nil) }
             environment.inBackground = { $0() }
             environment.onMain = { $0() }
+            // The drawing reads no text, copies nothing, and moves nothing to the Trash.
+            environment.recognizeText = { _ in "made-up" }
+            environment.copyText = { _ in }
+            environment.copy = { _ in }
+            environment.trash = { _ in }
+            environment.after = { _, _ in }
+            environment.log = { _ in }
             let model = ScreenshotBrowserModel(environment: environment)
             model.reload()
 
-            // Thumbnails are made ahead, so the picture does not depend on timing.
+            // Thumbnails are made ahead, so the picture does not depend on timing, and
+            // so is how long the recordings run.
             let thumbnails = ThumbnailStore()
             for screenshot in model.screenshots {
                 _ = thumbnails.load(screenshot)
+            }
+            let durations = Flag()
+            Task {
+                for screenshot in model.screenshots {
+                    _ = await thumbnails.loadDuration(screenshot)
+                }
+                durations.isSet = true
+            }
+            let deadline = Date().addingTimeInterval(10)
+            while !durations.isSet, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+
+            switch state {
+            case "preview":
+                model.perform(.togglePreview)
+            case "recording":
+                model.selection = model.screenshots.firstIndex(where: \.isRecording)
+                model.perform(.togglePreview)
+            case "status":
+                model.perform(.copyText)
+            default:
+                break
             }
 
             let view = NSHostingView(rootView: ScreenshotBrowserView(model: model, thumbnails: thumbnails, opaqueBackground: true))
@@ -54,7 +88,8 @@ enum ScreenshotPanelSnapshot {
             )
             window.contentView = view
             view.layoutSubtreeIfNeeded()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            // Long enough for the full-size picture to be read, when one is shown.
+            RunLoop.main.run(until: Date().addingTimeInterval(model.isPreviewing ? 1.5 : 0.8))
 
             guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
                 throw CocoaError(.fileWriteUnknown)
@@ -65,12 +100,17 @@ enum ScreenshotPanelSnapshot {
             }
             try data.write(to: URL(fileURLWithPath: path))
             let missing = model.screenshots.filter { thumbnails.cached($0) == nil }.count
-            print("Wrote \(path): \(model.screenshots.count) samples (\(model.screenshots.filter(\.isRecording).count) recordings, \(missing) without a thumbnail), \(bitmap.pixelsWide)x\(bitmap.pixelsHigh) pixels")
+            let timed = model.screenshots.compactMap { thumbnails.cachedDuration($0) }
+            print("Wrote \(path): \(model.screenshots.count) samples (\(model.screenshots.filter(\.isRecording).count) recordings running \(timed.joined(separator: " and ")), \(missing) without a thumbnail), \(bitmap.pixelsWide)x\(bitmap.pixelsHigh) pixels")
             return 0
         } catch {
             print("Failed: \(error.localizedDescription)")
             return 1
         }
+    }
+
+    private final class Flag: @unchecked Sendable {
+        var isSet = false
     }
 
     // MARK: - Sample pictures
@@ -114,9 +154,9 @@ enum ScreenshotPanelSnapshot {
             try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: file.path)
         }
         // Two screen recordings among them.
-        for (name, minutesAgo, hue) in [("Recording 1.mov", 20.0, 0.58), ("Recording 2.mov", 200.0, 0.1)] {
+        for (name, minutesAgo, hue, seconds) in [("Recording 1.mov", 20.0, 0.58, 14.0), ("Recording 2.mov", 200.0, 0.1, 65.0)] {
             let file = folder.appendingPathComponent(name)
-            try SampleMovie.write(to: file, hue: hue)
+            try SampleMovie.write(to: file, hue: hue, seconds: seconds)
             try ScreenshotFinder.markAsScreenCapture(file)
             let date = now.addingTimeInterval(-minutesAgo * 60)
             try FileManager.default.setAttributes([.creationDate: date, .modificationDate: date], ofItemAtPath: file.path)
@@ -127,10 +167,11 @@ enum ScreenshotPanelSnapshot {
     }
 
     private static func png(for sample: Sample) throws -> Data {
+        // As a Retina screen saves it: two pixels to the point.
         let width = Int(sample.size.width / 2)
         let height = Int(sample.size.height / 2)
         guard let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+            bitmapDataPlanes: nil, pixelsWide: 2 * width, pixelsHigh: 2 * height, bitsPerSample: 8, samplesPerPixel: 4,
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
         ), let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else {
             throw CocoaError(.fileWriteUnknown)
@@ -138,6 +179,7 @@ enum ScreenshotPanelSnapshot {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = graphics
         defer { NSGraphicsContext.restoreGraphicsState() }
+        graphics.cgContext.scaleBy(x: 2, y: 2)
 
         let bounds = NSRect(x: 0, y: 0, width: width, height: height)
         let tint = NSColor(hue: sample.hue, saturation: 0.55, brightness: 0.85, alpha: 1)

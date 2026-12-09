@@ -31,6 +31,11 @@ final class AppModel: ObservableObject {
     var showEmojiAndSymbols: (() -> Void)?
     /// Set by the app delegate; shows or hides the clipboard history.
     var toggleClipboardHistory: (() -> Void)?
+    /// Set by the app delegate; lets the user select a part of the screen and copies
+    /// the text in it.
+    var copyTextFromScreenRegion: (() -> Void)?
+    /// Set by the app delegate; captures a part of the screen and opens it in Markup.
+    var captureAndMarkUp: (() -> Void)?
 
     private let store: ShortcutStore
     private let hotKeys: HotKeyRegistering
@@ -85,6 +90,14 @@ final class AppModel: ObservableObject {
         }
         if action.behavior == .showClipboardHistory {
             toggleClipboardHistory?()
+            return
+        }
+        if action.behavior == .copyTextFromScreenRegion {
+            copyTextFromScreenRegion?()
+            return
+        }
+        if action.behavior == .captureAndMarkUp {
+            captureAndMarkUp?()
             return
         }
         do {

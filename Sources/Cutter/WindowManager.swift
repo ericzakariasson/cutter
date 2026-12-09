@@ -58,7 +58,8 @@ final class WindowManager {
             try move(window, toDisplay: direction)
         case .toggleFullScreen:
             try toggleFullScreen(window)
-        case .showRecentScreenshots, .showEmojiAndSymbols, .showClipboardHistory:
+        case .showRecentScreenshots, .showEmojiAndSymbols, .showClipboardHistory,
+             .copyTextFromScreenRegion, .captureAndMarkUp:
             // Not something done to a window; `AppModel` sends these elsewhere.
             break
         }

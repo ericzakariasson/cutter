@@ -72,7 +72,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         }
 
         for action in WindowAction.allCases {
-            if action == .previousDisplay || action == .toggleFullScreen || action == .recentScreenshots {
+            if action == .previousDisplay || action == .toggleFullScreen || action == .recentScreenshots || action == .ocrScreenRegion {
                 menu.addItem(.separator())
             }
             let item = makeItem(action.title, action: #selector(performAction(_:)))

@@ -9,7 +9,8 @@ enum SampleMovie {
         case couldNotWrite
     }
 
-    static func write(to url: URL, width: Int = 640, height: Int = 400, hue: CGFloat = 0.6, frames: Int = 6) throws {
+    /// - Parameter seconds: how long the movie runs. Left out, it runs for about a second.
+    static func write(to url: URL, width: Int = 640, height: Int = 400, hue: CGFloat = 0.6, frames: Int = 6, seconds: Double? = nil) throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
@@ -44,11 +45,17 @@ enum SampleMovie {
                 throw Failure.couldNotWrite
             }
             draw(into: buffer, width: width, height: height, hue: hue)
-            guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 6)) else {
+            // A longer movie is the same few frames, further apart.
+            let time = seconds.map { CMTime(seconds: Double(frame) * $0 / Double(frames), preferredTimescale: 600) }
+                ?? CMTime(value: CMTimeValue(frame), timescale: 6)
+            guard adaptor.append(buffer, withPresentationTime: time) else {
                 throw writer.error ?? Failure.couldNotWrite
             }
         }
         input.markAsFinished()
+        if let seconds {
+            writer.endSession(atSourceTime: CMTime(seconds: seconds, preferredTimescale: 600))
+        }
         let done = DispatchSemaphore(value: 0)
         writer.finishWriting { done.signal() }
         guard done.wait(timeout: .now() + 10) == .success, writer.status == .completed else {

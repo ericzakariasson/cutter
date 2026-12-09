@@ -10,7 +10,13 @@ import UniformTypeIdentifiers
 /// Markup is an editing extension that works on a picture shown in a window of the app
 /// that asks for it. So this shows the screenshot in a window of Cutter's and hands that
 /// to Markup. The window also offers Markup again and Preview, in case the editor does
-/// not come up.
+/// not come up, and says so in words when an edit could not be saved.
+///
+/// Done and Cancel are the editor's own buttons, in the editor's own windows; Cutter
+/// cannot add one. So "done, and copy it" is Done with ⇧ held: the edit is saved, the
+/// saved picture goes on the clipboard, and nothing of Cutter's comes back, so the app
+/// the user came from is ready for a paste. The window's Done & Copy button does the
+/// same for the picture as the file has it, whenever the editor is not up.
 ///
 /// The editor is never opened by a test: it would take the keyboard. What is tested is
 /// what happens to the file with what the editor returns.
@@ -33,15 +39,27 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
         self?.windowsThatCameWithTheEditor() ?? []
     }
     var now: () -> Date = { Date() }
+    /// Puts the saved picture on the clipboard.
+    var copy: (URL) -> Void = { ScreenshotClipboard.copy($0) }
+    /// Whether ⇧ is held, asked at the moment the editor says it is done.
+    var isShiftHeld: () -> Bool = { NSEvent.modifierFlags.contains(.shift) }
+    /// What the window says in words, when there is something to say: an edit that
+    /// could not be saved, an editor that did not open.
+    private(set) var notice: String?
 
     private var window: MarkupPictureWindow?
     private var imageView: NSImageView?
+    private var noticeLabel: NSTextField?
     private var file: URL?
     private var service: NSSharingService?
     /// Whether closing the window leads back to where the edit began.
     private var goesBackOnClose = true
-    /// Cutter's windows that were on screen before the editor was asked for.
-    private var windowsBeforeTheEditor: Set<ObjectIdentifier> = []
+    /// Whether the picture was copied when the edit was saved. Then nothing comes back
+    /// when the window closes.
+    private var copiedOnDone = false
+    /// Cutter's windows that were on screen before the editor was asked for. Nil until
+    /// it has been asked for.
+    private var windowsBeforeTheEditor: Set<ObjectIdentifier>?
     private var endingBegan: Date?
     private var endingTimer: Timer?
 
@@ -77,6 +95,8 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
         closeWindow(goingBack: false)
         self.file = file
         goesBackOnClose = true
+        copiedOnDone = false
+        notice = nil
         let window = makeWindow(for: image)
         self.window = window
         return window
@@ -100,8 +120,10 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
               let provider = NSItemProvider(contentsOf: file)
         else {
             NSLog("Cutter: markup: the Markup editor is not available on this Mac")
+            show(notice: "The Markup editor is not available on this Mac. Open in Preview edits the picture there.")
             return
         }
+        show(notice: nil)
         service.delegate = self
         self.service = service
         windowsBeforeTheEditor = Set(NSApplication.shared.windows.filter(\.isVisible).map(ObjectIdentifier.init))
@@ -121,6 +143,29 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
 
     @objc private func closeFromButton() {
         closeWindow()
+    }
+
+    @objc private func doneAndCopyFromButton() {
+        finishByCopying()
+    }
+
+    /// Copies the picture as the file has it and closes the window, without going back
+    /// to the panel: what was wanted is on the clipboard. While the editor is up there
+    /// may be changes the file does not have yet, so then nothing is copied and the
+    /// window says how it is done.
+    @discardableResult
+    func finishByCopying() -> Bool {
+        guard let file, window != nil else {
+            return false
+        }
+        guard editorWindows().isEmpty else {
+            show(notice: "Choose Done in Markup first. With ⇧ held, Done copies the picture as well.")
+            return false
+        }
+        copy(file)
+        NSLog("Cutter: markup: copied the picture as saved; window closed")
+        closeWindow(goingBack: false)
+        return true
     }
 
     // MARK: - What Markup asks and tells
@@ -155,9 +200,11 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
         guard let file else {
             return
         }
+        // Asked now, while the key that went with Done is still down.
+        let copying = isShiftHeld()
         EditedPicture.load(from: items) { [weak self] picture in
             DispatchQueue.main.async {
-                self?.save(picture, to: file)
+                self?.save(picture, to: file, copying: copying)
             }
         }
     }
@@ -170,12 +217,16 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
         } else {
             // The window stays, with its buttons, so the picture can still be edited.
             NSLog("Cutter: markup: the editor failed (%@ %ld)", error.domain, error.code)
+            show(notice: "Markup did not open. Try Markup again, or open the picture in Preview.")
         }
     }
 
-    private func save(_ picture: EditedPicture?, to file: URL) {
+    /// Writes what the editor returned over the file. With `copying`, the saved picture
+    /// then goes on the clipboard. When it cannot be saved the window stays and says so.
+    func save(_ picture: EditedPicture?, to file: URL, copying: Bool = false) {
         guard let picture else {
             NSLog("Cutter: markup: nothing usable came back; the file is unchanged")
+            show(notice: "Markup returned nothing that could be saved. The file is unchanged.")
             return
         }
         do {
@@ -189,6 +240,11 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
                 picture.typeIdentifier, after.map(Self.describe) ?? "unknown", before.map(Self.describe) ?? "unknown"
             )
             onSaved?(file)
+            if copying {
+                copy(file)
+                copiedOnDone = true
+                NSLog("Cutter: markup: copied the saved picture")
+            }
             // Should the picture window show once more behind the leaving editor, it
             // shows what was saved.
             if let data = try? Data(contentsOf: file), let saved = NSImage(data: data) {
@@ -196,9 +252,19 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
             }
             endWhenTheEditorHasGone()
         } catch {
-            NSLog("Cutter: markup: could not save: %@", (error as NSError).domain)
+            // The log gets the kind of error; its words, which can name the file, are
+            // for the window only.
+            NSLog("Cutter: markup: could not save: %@ %ld", (error as NSError).domain, (error as NSError).code)
             imageView?.image = NSImage(contentsOf: file)
+            show(notice: "The changes could not be saved, and the file is unchanged. \(error.localizedDescription)")
         }
+    }
+
+    /// Puts a line of words above the window's buttons, or takes it away.
+    private func show(notice: String?) {
+        self.notice = notice
+        noticeLabel?.stringValue = notice ?? ""
+        noticeLabel?.isHidden = notice == nil
     }
 
     private static func describe(_ size: (width: Int, height: Int)) -> String {
@@ -255,7 +321,8 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
             NSLog("Cutter: markup: the editor is still up after %ld ms; closing the picture window all the same", Int((waited * 1000).rounded()))
         }
         stopWaitingForTheEditor()
-        closeWindow()
+        // With the picture copied, the edit ends here and not back in the panel.
+        closeWindow(goingBack: !copiedOnDone)
     }
 
     private func stopWaitingForTheEditor() {
@@ -265,7 +332,10 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
     }
 
     private func windowsThatCameWithTheEditor() -> [NSWindow] {
-        NSApplication.shared.windows.filter {
+        guard let windowsBeforeTheEditor else {
+            return []
+        }
+        return NSApplication.shared.windows.filter {
             $0.isVisible && $0 !== window && !($0 is KeyPanel) && !windowsBeforeTheEditor.contains(ObjectIdentifier($0))
         }
     }
@@ -279,9 +349,12 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
         window?.retire()
         window = nil
         imageView = nil
+        noticeLabel = nil
         file = nil
         service = nil
         goesBackOnClose = true
+        copiedOnDone = false
+        windowsBeforeTheEditor = nil
         // On the next turn of the run loop, when the window is really gone.
         DispatchQueue.main.async { [weak self] in
             self?.windowClosed(goingBackWith: ended)
@@ -346,25 +419,47 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
         // No key of its own: Return and Escape belong to the editor while it is up, and
         // must not close the window under it.
         let close = NSButton(title: "Close", target: self, action: #selector(closeFromButton))
+        // ⌘↩, which is nobody else's here. It does nothing while the editor is up.
+        let doneAndCopy = NSButton(title: "Done & Copy", target: self, action: #selector(doneAndCopyFromButton))
+        doneAndCopy.keyEquivalent = "\r"
+        doneAndCopy.keyEquivalentModifierMask = [.command]
+        doneAndCopy.toolTip = "Copy the picture as saved and close (⌘↩)"
         let gap = NSView()
         gap.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-        let buttons = NSStackView(views: [markup, preview, gap, close])
+        let buttons = NSStackView(views: [markup, preview, gap, doneAndCopy, close])
         buttons.orientation = .horizontal
         buttons.distribution = .fill
         buttons.setContentHuggingPriority(.required, for: .vertical)
-        buttons.translatesAutoresizingMaskIntoConstraints = false
+
+        // Words about what went wrong, above the buttons. Not there when all is well.
+        let noticeLabel = NSTextField(wrappingLabelWithString: notice ?? "")
+        noticeLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        noticeLabel.textColor = .systemRed
+        noticeLabel.isSelectable = false
+        noticeLabel.isHidden = notice == nil
+        noticeLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        noticeLabel.setAccessibilityIdentifier("markup-notice")
+        self.noticeLabel = noticeLabel
+
+        let lower = NSStackView(views: [noticeLabel, buttons])
+        lower.orientation = .vertical
+        lower.alignment = .leading
+        lower.spacing = 10
+        lower.setContentHuggingPriority(.required, for: .vertical)
+        lower.translatesAutoresizingMaskIntoConstraints = false
 
         let content = NSView()
         content.addSubview(imageView)
-        content.addSubview(buttons)
+        content.addSubview(lower)
         NSLayoutConstraint.activate([
             imageView.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
             imageView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
             imageView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            buttons.topAnchor.constraint(equalTo: imageView.bottomAnchor, constant: 14),
-            buttons.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            buttons.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+            lower.topAnchor.constraint(equalTo: imageView.bottomAnchor, constant: 14),
+            lower.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
+            lower.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
+            lower.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+            buttons.widthAnchor.constraint(equalTo: lower.widthAnchor),
         ])
 
         let window = MarkupPictureWindow(
@@ -374,6 +469,8 @@ final class ScreenshotMarkupController: NSObject, NSSharingServiceDelegate, NSWi
             defer: false
         )
         window.title = "Markup"
+        // The one thing about Done that the editor's own button does not say.
+        window.subtitle = "Hold ⇧ while choosing Done to copy the picture as well"
         // It takes the panel's place at once, and is gone at once.
         window.animationBehavior = .none
         window.contentView = content
@@ -517,9 +614,16 @@ struct EditedPicture: Equatable {
 
 /// Puts an edited picture in place of a screenshot file.
 enum ScreenshotFile {
-    enum Failure: Error {
+    enum Failure: Error, LocalizedError {
         case notAPicture
         case cannotConvert
+
+        var errorDescription: String? {
+            switch self {
+            case .notAPicture: return "What came back is not a picture."
+            case .cannotConvert: return "The picture could not be written in the file's format."
+            }
+        }
     }
 
     /// Replaces the file's contents and keeps what makes it the same screenshot: its

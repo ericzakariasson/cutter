@@ -86,7 +86,8 @@ struct DemoScript {
                 }
                 frame = move.frame
                 unit = move.unit
-            case .toggleFullScreen, .showRecentScreenshots, .showEmojiAndSymbols, .showClipboardHistory:
+            case .toggleFullScreen, .showRecentScreenshots, .showEmojiAndSymbols, .showClipboardHistory,
+                 .copyTextFromScreenRegion, .captureAndMarkUp:
                 break
             }
         }

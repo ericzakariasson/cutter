@@ -46,6 +46,48 @@ public struct ScreenshotNames: Equatable, Sendable {
     }
 }
 
+/// How long a recording runs, as a few characters for the corner of its thumbnail:
+/// `0:14`, `1:05`, `1:02:03`.
+public enum RecordingDuration {
+    /// Nil for a length that is not a length: negative, infinite or not a number.
+    public static func label(seconds: Double) -> String? {
+        guard seconds.isFinite, seconds >= 0 else {
+            return nil
+        }
+        // To the nearest second; a recording that runs at all shows at least one.
+        let total = seconds > 0 ? max(Int(seconds.rounded()), 1) : 0
+        let (hours, minutes, rest) = (total / 3600, total % 3600 / 60, total % 60)
+        let padded = rest < 10 ? "0\(rest)" : "\(rest)"
+        if hours > 0 {
+            return "\(hours):\(minutes < 10 ? "0" : "")\(minutes):\(padded)"
+        }
+        return "\(minutes):\(padded)"
+    }
+}
+
+/// The name of a screenshot that Cutter has macOS take: what macOS calls its own, the
+/// day and the time, so that it sorts and reads like the others in the folder.
+public enum CaptureName {
+    /// `Screenshot 2026-12-08 at 16.58.03.png`. `prefix` is the name set for
+    /// screenshots on this Mac, if one is. `taken` says whether a name is in use.
+    public static func fileName(prefix: String?, date: Date, calendar: Calendar = .current, taken: (String) -> Bool = { _ in false }) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
+        func two(_ value: Int?) -> String {
+            let value = value ?? 0
+            return value < 10 ? "0\(value)" : "\(value)"
+        }
+        let prefix = prefix.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? "Screenshot"
+        let stem = "\(prefix) \(parts.year ?? 0)-\(two(parts.month))-\(two(parts.day)) at \(two(parts.hour)).\(two(parts.minute)).\(two(parts.second))"
+        var name = stem + ".png"
+        var number = 2
+        while taken(name) {
+            name = "\(stem) \(number).png"
+            number += 1
+        }
+        return name
+    }
+}
+
 /// Where macOS saves screenshots.
 public enum ScreenshotLocation {
     /// The preferences domain of the macOS screenshot tool. `location` is the folder set

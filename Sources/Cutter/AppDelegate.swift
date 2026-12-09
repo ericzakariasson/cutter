@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenuController?
     private let screenshots = ScreenshotPanelController()
     private let emojiPicker = EmojiPicker()
+    private let screenRegions = ScreenRegionActions()
     private var clipboard: ClipboardPanelController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -38,6 +39,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         model.showEmojiAndSymbols = { [emojiPicker] in
             emojiPicker.show()
+        }
+        screenRegions.environment.markUp = { [screenshots] file in
+            screenshots.markUp(file)
+        }
+        model.copyTextFromScreenRegion = { [screenRegions] in
+            screenRegions.copyTextFromScreenRegion()
+        }
+        model.captureAndMarkUp = { [screenRegions] in
+            screenRegions.captureAndMarkUp()
         }
         // From here on Cutter remembers what is copied, in memory, for as long as it runs.
         let recorder = ClipboardRecorder(pasteboard: .general)
