@@ -135,10 +135,13 @@ Nothing is fetched to describe a copy. Titles come from the copy itself, icons f
 
 ## Shortcuts and other apps
 
-A shortcut belongs to Cutter while Cutter runs: the frontmost app no longer receives it. The defaults are held with Control and Command. With Return, an arrow, S, E or V, that is no shortcut of macOS itself, and none that Cutter's own list of shortcuts in common use knows. Worth knowing all the same:
+A shortcut belongs to Cutter while Cutter runs: the frontmost app no longer receives it. The defaults are held with Control and Command, with Return, an arrow, S, E or V. One of them is a shortcut that many apps already have, and some apps use others of them:
 
-- macOS uses Control+Command with other keys: ⌃⌘Q locks the screen, ⌃⌘F toggles full screen, and ⌃⌘Space opens the emoji picker on many Macs. Cutter's defaults leave those alone.
-- Some apps have a use of their own for one of the defaults. Finder opens the enclosing folder in a new window with ⌃⌘↑, and Xcode goes back and forward with ⌃⌘← and ⌃⌘→, for example. Such an app no longer receives the key while Cutter runs; give the action other keys in Settings if that is in your way.
+- **⌃⌘S is the standard shortcut for View > Show Sidebar and Hide Sidebar.** SwiftUI's sidebar commands and the View menu of AppKit's standard app template both carry it, so many apps with a sidebar answer to it. While Cutter runs, ⌃⌘S opens Recent Screenshots instead, and the app in front does not get the key. To have the sidebar shortcut back, give Show Recent Screenshots other keys in Settings, or remove its shortcut. The recorder does not ask about ⌃⌘S: Cutter's list of shortcuts in common use does not have it.
+- **macOS uses Control+Command with other keys as well:** ⌃⌘Q locks the screen, ⌃⌘F toggles full screen, and ⌃⌘Space opens the emoji picker on many Macs. No default is one of those.
+- **Some apps have a use of their own for one of the defaults.** Finder opens the enclosing folder in a new window with ⌃⌘↑, and Xcode goes back and forward with ⌃⌘← and ⌃⌘→, for example. Such an app no longer receives the key while Cutter runs; give the action other keys in Settings if that is in your way.
+
+These clashes follow from the keys that the apps and Cutter each use. None has been tried with Cutter running.
 
 The defaults were Control and Option before. That is VoiceOver's modifier and what Rectangle and Magnet use by default, which Control and Command stays clear of. If you never chose a shortcut of your own, yours have moved with the defaults; a shortcut you chose in Settings is as you chose it, also if it is one of the earlier defaults.
 
