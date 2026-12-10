@@ -28,17 +28,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         self.statusItem = statusItem
 
-        if let button = statusItem.button {
-            let image = NSImage(
-                systemSymbolName: "rectangle.lefthalf.inset.filled",
-                accessibilityDescription: "Cutter"
-            )
-            image?.isTemplate = true
-            button.image = image
-            if image == nil {
-                button.title = "Cutter"
-            }
-        }
+        statusItem.button?.image = MenuBarIcon.makeImage()
 
         let menu = NSMenu()
         menu.delegate = self

@@ -31,6 +31,8 @@ enum CommandLineTool {
             return snapshotMarkupWindow(to: arguments.dropFirst().first, state: arguments.dropFirst(2).first)
         case "--snapshot-clipboard":
             return ClipboardPanelSnapshot.run(to: arguments.dropFirst().first, state: arguments.dropFirst(2).first)
+        case "--snapshot-menu-bar-icon":
+            return snapshotMenuBarIcon(to: arguments.dropFirst().first)
         #endif
         default:
             return nil
@@ -150,6 +152,31 @@ enum CommandLineTool {
         }
         do {
             try snapshot(window, to: path)
+            return 0
+        } catch {
+            print("Failed: \(error.localizedDescription)")
+            return 1
+        }
+    }
+
+    /// Writes the menu bar icon as PNGs, black on nothing, as it comes out with one
+    /// pixel to the point, with two, and enlarged, with 32. Nothing is put in the
+    /// menu bar.
+    private static func snapshotMenuBarIcon(to directory: String?) -> Int32 {
+        guard let directory else {
+            print("usage: Cutter --snapshot-menu-bar-icon <directory>")
+            return 2
+        }
+        _ = NSApplication.shared
+        do {
+            for scale in [1, 2, 32] as [CGFloat] {
+                guard let data = MenuBarIcon.bitmap(scale: scale)?.representation(using: .png, properties: [:]) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                let path = "\(directory)/menu-bar-icon@\(Int(scale))x.png"
+                try data.write(to: URL(fileURLWithPath: path))
+                print("Wrote \(path): \(Int(MenuBarIcon.size.width * scale))x\(Int(MenuBarIcon.size.height * scale)) pixels")
+            }
             return 0
         } catch {
             print("Failed: \(error.localizedDescription)")

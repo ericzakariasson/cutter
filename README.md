@@ -240,6 +240,8 @@ Add a case to `WindowAction` in `Sources/CutterCore/WindowAction.swift` with a t
 - `Sources/CutterDemo`: draws the animation above, `docs/demo.gif`, off-screen. Run `./scripts/make-demo.sh` to regenerate it after changing the placements or the default shortcuts; add `--mp4 <file>` for an H.264 movie as well.
 - `scripts`: building, signing and testing. `make-icon.swift` draws `Support/AppIcon.icns`.
 
+The icon in the menu bar is not a file. `MenuBarIcon` in `Sources/Cutter` draws it: a window with rounded corners and its left half filled, as a template image that macOS colours for a light or a dark menu bar.
+
 ## Known limits
 
 - A window in native full screen ignores placements and display moves; leave full screen first.
