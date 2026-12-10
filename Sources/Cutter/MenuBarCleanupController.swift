@@ -567,26 +567,27 @@ final class MenuBarCleanupController {
 
     // MARK: - The other apps' hidden icons
 
-    /// Which of the other apps' items are out of sight, nearest the divider first:
-    /// the ones left of the divider, and the ones right of it that are under a
-    /// camera housing. Empty while macOS has not said where the divider is.
-    func hiddenExtras(among all: [OtherMenuBarItem]) -> [OtherMenuBarItem] {
-        guard let dividerMinX = hidden?.frame?.minX else {
+    /// Which of the items a look at the menu bar found are icons that are out of sight,
+    /// nearest the divider first: the ones left of the divider, and the ones right of
+    /// it that are under a camera housing.
+    ///
+    /// The divider's place is taken from the same look, as Accessibility has it. Only
+    /// when Cutter's own items are not in it is the divider's window used instead.
+    /// Empty while neither says where the divider is.
+    func hiddenExtras(in scan: MenuBarScan) -> [OtherMenuBarItem] {
+        guard let divider = scan.own[.hiddenDivider] ?? hidden?.frame else {
             return []
         }
-        let alwaysMinX = alwaysHidden?.frame?.minX
+        let second = alwaysHidden == nil ? nil : (scan.own[.alwaysHiddenDivider] ?? alwaysHidden?.frame)
         let screens = environment.screens()
-        return all.compactMap { extra -> OtherMenuBarItem? in
-            var extra = extra
-            if MenuBarCleanupGeometry.itemIsHidden(itemMaxX: extra.frame.maxX, dividerMinX: dividerMinX) {
-                let isBeyondBoth = alwaysMinX.map { MenuBarCleanupGeometry.itemIsHidden(itemMaxX: extra.frame.maxX, dividerMinX: $0) } ?? false
-                extra.section = isBeyondBoth ? .alwaysHidden : .hidden
-            } else if let screen = screens.first(where: { $0.frame.contains(CGPoint(x: extra.frame.midX, y: extra.frame.midY)) }),
-                      MenuBarCleanupGeometry.isClippedByNotch(itemMinX: extra.frame.minX, notch: screen.notch) {
-                extra.section = .behindHousing
-            } else {
+        return scan.items.compactMap { extra -> OtherMenuBarItem? in
+            guard let kind = MenuBarCleanupGeometry.hiddenKind(
+                of: extra.frame, divider: divider, alwaysHiddenDivider: second, screens: screens
+            ) else {
                 return nil
             }
+            var extra = extra
+            extra.section = kind
             return extra
         }
         .sorted { $0.frame.maxX > $1.frame.maxX }
@@ -871,9 +872,7 @@ final class StatusItemDivider: MenuBarDividerItem {
         // Always in the menu bar: a divider that is not there cannot be dragged back.
         statusItem.isVisible = true
         statusItem.behavior = []
-        statusItem.button?.setAccessibilityLabel(
-            item == .alwaysHiddenDivider ? "Cutter divider for icons that stay hidden" : "Cutter divider for hidden icons"
-        )
+        statusItem.button?.setAccessibilityLabel(item.accessibilityLabel)
     }
 
     var length: CGFloat {

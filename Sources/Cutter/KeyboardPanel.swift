@@ -3,7 +3,7 @@ import AppKit
 /// A panel that takes the keyboard without making Cutter the active app, the way
 /// Spotlight does: the app the user was in stays frontmost and gets the keyboard back
 /// when the panel closes.
-final class KeyPanel: NSPanel {
+class KeyPanel: NSPanel {
     /// Gets every key press first; returns whether it used it.
     var onKeyDown: ((NSEvent) -> Bool)?
     var onCancel: (() -> Void)?

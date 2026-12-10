@@ -266,7 +266,7 @@ enum CommandLineTool {
         _ = NSApplication.shared
         var environment = MenuBarDropdownModel.Environment()
         environment.isAllowed = { state != "access" }
-        environment.scan = { $0(state == "empty" ? [] : sampleExtras()) }
+        environment.scan = { $0(MenuBarScan(items: state == "empty" ? [] : sampleExtras())) }
         environment.log = { _ in }
         let model = MenuBarDropdownModel(environment: environment)
         model.reload()

@@ -8,14 +8,7 @@ import CutterCore
 /// memory for as long as the list is open: nothing about another app's icon is logged
 /// or saved, not its name, its title or its place.
 struct OtherMenuBarItem: Identifiable {
-    enum Section: Equatable {
-        /// Left of the divider.
-        case hidden
-        /// Left of the always-hidden divider too.
-        case alwaysHidden
-        /// Right of the divider, but under a camera housing.
-        case behindHousing
-    }
+    typealias Section = MenuBarCleanupGeometry.HiddenKind
 
     let id: String
     let pid: pid_t
@@ -29,6 +22,16 @@ struct OtherMenuBarItem: Identifiable {
     var section = Section.hidden
     /// The item itself, to press. Nil in tests and drawings.
     var element: AXUIElement?
+}
+
+/// What one look at the menu bar through Accessibility found.
+struct MenuBarScan {
+    /// Every other app's items that say where they are. Not all of them are icons in
+    /// the menu bar; see `MenuBarCleanupGeometry.hiddenKind`.
+    var items: [OtherMenuBarItem] = []
+    /// Where Accessibility has Cutter's own items, which are the ones to compare with:
+    /// they are reported for the same menu bar as the others.
+    var own: [MenuBarItem: CGRect] = [:]
 }
 
 /// Reads the other apps' menu bar items, and presses one.
@@ -48,21 +51,47 @@ enum MenuBarExtrasScanner {
         let icon: NSImage?
     }
 
-    /// Every other app's menu bar items that say where they are. The apps are listed
-    /// here, on the calling thread; they are asked for their items on a queue of its
-    /// own, and the answer comes back on the main thread.
-    static func scan(then completion: @escaping ([OtherMenuBarItem]) -> Void) {
+    /// Every other app's menu bar items that say where they are, and Cutter's own. The
+    /// apps are listed here, on the calling thread; they are asked for their items on
+    /// a queue of its own, and the answer comes back on the main thread. The main
+    /// thread must be free meanwhile: Cutter answers for its own items there.
+    static func scan(then completion: @escaping (MenuBarScan) -> Void) {
         let own = ProcessInfo.processInfo.processIdentifier
         let apps = NSWorkspace.shared.runningApplications
             .filter { $0.processIdentifier != own && $0.processIdentifier > 0 }
             .map { App(pid: $0.processIdentifier, name: $0.localizedName ?? "", icon: $0.icon) }
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         DispatchQueue.global(qos: .userInitiated).async {
-            let found = apps.flatMap { items(of: $0, top: top) }
+            var found = MenuBarScan()
+            found.items = apps.flatMap { items(of: $0, top: top) }
+            found.own = ownItems(pid: own, top: top)
             DispatchQueue.main.async {
                 completion(found)
             }
         }
+    }
+
+    /// Where Cutter's own items are, as Accessibility has them: found by what they
+    /// are called.
+    private static func ownItems(pid: pid_t, top: CGFloat) -> [MenuBarItem: CGRect] {
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, patience)
+        guard let bar = value(application, "AXExtrasMenuBar"),
+              let children = value(bar as! AXUIElement, kAXChildrenAttribute as String) as? [AXUIElement]
+        else {
+            return [:]
+        }
+        var frames: [MenuBarItem: CGRect] = [:]
+        for element in children {
+            guard let label = value(element, kAXDescriptionAttribute as String) as? String,
+                  let item = MenuBarItem.allCases.first(where: { $0.accessibilityLabel == label }),
+                  let frame = frame(of: element, top: top)
+            else {
+                continue
+            }
+            frames[item] = frame
+        }
+        return frames
     }
 
     private static func items(of app: App, top: CGFloat) -> [OtherMenuBarItem] {

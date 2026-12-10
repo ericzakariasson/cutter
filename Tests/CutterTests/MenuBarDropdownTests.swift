@@ -18,7 +18,7 @@ private final class Desk {
     var isAllowed = true
     var found: [OtherMenuBarItem] = []
     /// Scans asked for and not answered yet.
-    var scans: [([OtherMenuBarItem]) -> Void] = []
+    var scans: [(MenuBarScan) -> Void] = []
     var answersAtOnce = true
     var isShown = false
     var events: [String] = []
@@ -29,13 +29,13 @@ private final class Desk {
         environment.isAllowed = { [unowned self] in isAllowed }
         environment.scan = { [unowned self] answer in
             if answersAtOnce {
-                answer(found)
+                answer(MenuBarScan(items: found))
             } else {
                 scans.append(answer)
             }
         }
         // As the app does it: only what is hidden is listed.
-        environment.hidden = { $0.filter { !$0.id.hasPrefix("shown") } }
+        environment.hidden = { $0.items.filter { !$0.id.hasPrefix("shown") } }
         environment.isShownInMenuBar = { [unowned self] in isShown }
         environment.open = { [unowned self] in events.append("open \($0.id)") }
         environment.toggleInMenuBar = { [unowned self] in events.append("toggle") }
@@ -77,7 +77,7 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
         #expect(model.state == .loading)
         #expect(model.items.isEmpty)
 
-        desk.scans[0]([item("timer")])
+        desk.scans[0](MenuBarScan(items: [item("timer")]))
         #expect(model.state == .loaded)
         #expect(model.items.count == 1)
     }
@@ -89,14 +89,14 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
         let model = desk.model()
         model.reload()
         model.forget()
-        desk.scans[0]([item("timer")])
+        desk.scans[0](MenuBarScan(items: [item("timer")]))
         #expect(model.items.isEmpty)
 
         model.reload()
         model.reload()
-        desk.scans[1]([item("old")])
+        desk.scans[1](MenuBarScan(items: [item("old")]))
         #expect(model.items.isEmpty)
-        desk.scans[2]([item("new")])
+        desk.scans[2](MenuBarScan(items: [item("new")]))
         #expect(model.items.map(\.id) == ["new"])
     }
 
@@ -241,31 +241,84 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
         return controller
     }
 
-    /// The sheet hangs just under the menu bar, its right edge on the icon's. The
-    /// window is larger than the sheet by a clear margin all round.
-    @Test func theListHangsUnderTheIconWithItsRightEdgeOnTheIcons() {
-        let icon = CGRect(x: 1400, y: 967, width: 36, height: 33)
+    /// The sheet hangs just under the menu bar, centred under the icon. The window is
+    /// larger than the sheet by a clear margin all round, so its top lies over the bar.
+    @Test func theListHangsCentredJustUnderTheIcon() {
+        let icon = CGRect(x: 1200, y: 967, width: 36, height: 33)
         let origin = MenuBarDropdownController.origin(
             forPanelOfSize: CGSize(width: 372, height: 388), margin: 36, under: icon, on: screens
         )
-        // The sheet is 300 by 316: from x 1136 to 1436, its top 4 pt under the bar.
-        #expect(origin.x + 36 + 300 == icon.maxX)
+        // The sheet is 300 by 316: centred on the icon's middle, its top 4 pt under the bar.
+        #expect(origin.x + 36 + 150 == icon.midX)
         #expect(origin.y + 36 + 316 == 967 - MenuBarDropdownController.gap)
+        // The window itself reaches up over the menu bar by its margin, less the gap.
+        #expect(origin.y + 388 == 967 - MenuBarDropdownController.gap + 36)
+        #expect(origin.y + 388 > 967)
     }
 
     /// Near the edge of a display the sheet stays on it.
     @Test func theListStaysOnTheIconsDisplay() {
         let size = CGSize(width: 372, height: 388)
-        // An icon near the left edge: the sheet cannot reach 300 pt to its left.
+        // An icon near the right edge: the sheet stops 8 pt short of the edge.
+        let right = MenuBarDropdownController.origin(forPanelOfSize: size, margin: 36, under: CGRect(x: 1540, y: 967, width: 36, height: 33), on: screens)
+        #expect(right.x + 36 + 300 == 1592)
+        // An icon near the left edge.
         let left = MenuBarDropdownController.origin(forPanelOfSize: size, margin: 36, under: CGRect(x: 40, y: 967, width: 36, height: 33), on: screens)
         #expect(left.x + 36 == 8)
-        // On the wide display, whose menu bar is 30 pt high and which begins left of 0.
-        let wide = MenuBarDropdownController.origin(forPanelOfSize: size, margin: 36, under: CGRect(x: 2500, y: 2270, width: 36, height: 30), on: screens)
-        #expect(wide.x + 36 + 300 == 2536)
+    }
+
+    /// On another display the list hangs under that display's menu bar, by that bar's
+    /// own height, and is kept within that display, which here begins left of zero
+    /// and stands above the first.
+    @Test func onAnotherDisplayTheListHangsUnderThatDisplaysMenuBar() {
+        let size = CGSize(width: 372, height: 388)
+        let wide = MenuBarDropdownController.origin(forPanelOfSize: size, margin: 36, under: CGRect(x: 2000, y: 2270, width: 36, height: 30), on: screens)
+        #expect(wide.x + 36 + 150 == 2018)
         #expect(wide.y + 36 + 316 == 2270 - MenuBarDropdownController.gap)
+        // Near that display's right edge, which is not the first display's.
+        let edge = MenuBarDropdownController.origin(forPanelOfSize: size, margin: 36, under: CGRect(x: 2560, y: 2270, width: 36, height: 30), on: screens)
+        #expect(edge.x + 36 + 300 == 2592)
+        // And near its left edge, left of zero.
+        let far = MenuBarDropdownController.origin(forPanelOfSize: size, margin: 36, under: CGRect(x: -390, y: 2270, width: 36, height: 30), on: screens)
+        #expect(far.x + 36 == -392)
         // An anchor that sits higher than the bar's lower edge still leaves the bar free.
-        let high = MenuBarDropdownController.origin(forPanelOfSize: size, margin: 36, under: CGRect(x: 1400, y: 990, width: 36, height: 10), on: screens)
+        let high = MenuBarDropdownController.origin(forPanelOfSize: size, margin: 36, under: CGRect(x: 1200, y: 990, width: 36, height: 10), on: screens)
         #expect(high.y + 36 + 316 == 967 - MenuBarDropdownController.gap)
+    }
+
+    /// The list's panel stays where it is put. AppKit pushes an ordinary panel down
+    /// until none of it is under the menu bar, which left the sheet hanging a
+    /// margin's height below the bar.
+    @Test func thePanelIsNotPushedDownFromUnderTheMenuBar() throws {
+        let panel = controller(Desk()).makePanel()
+        #expect(panel is MenuBarDropdownPanel)
+        let screen = try #require(NSScreen.screens.first)
+        // Its top a point under the top of the display: over the menu bar.
+        let wanted = NSRect(x: screen.frame.midX, y: screen.frame.maxY - panel.frame.height - 1, width: panel.frame.width, height: panel.frame.height)
+        #expect(panel.constrainFrameRect(wanted, to: screen) == wanted)
+        panel.setFrameOrigin(wanted.origin)
+        #expect(panel.frame.origin == wanted.origin)
+    }
+
+    /// It is otherwise the panel the other panels use: the same surface, the same
+    /// keys, the same way of closing.
+    @Test func thePanelKeepsWhatTheSharedPanelHas() {
+        let desk = Desk()
+        desk.found = [item("a"), item("b")]
+        let controller = controller(desk)
+        let panel = controller.makePanel()
+        #expect(panel.contentView is ScreenshotPanelSurface)
+        #expect(panel.delegate === controller)
+        #expect(panel.level == .floating)
+        #expect(!panel.isOpaque)
+        #expect(!panel.isReleasedWhenClosed)
+        #expect(panel.collectionBehavior.contains(.fullScreenAuxiliary))
+        // Its keys reach the list, and Escape closes it.
+        controller.toggle()
+        #expect(panel.onKeyDown?(keyDown(KeyCode.downArrow)) == true)
+        #expect(controller.model.selection == 1)
+        panel.onCancel?()
+        #expect(!controller.isOpen)
     }
 
     @Test func aClickOnTheIconOpensTheListAndAnotherClosesIt() {

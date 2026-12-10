@@ -107,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.toggleHiddenMenuBarIcons = { [cleanup] in cleanup.toggle() }
         // The list of hidden icons under Cutter's icon.
         menuBarDropdown.anchorFrame = { [weak statusMenu] in statusMenu?.iconFrame }
-        menuBarDropdown.model.environment.hidden = { [cleanup] in cleanup.hiddenExtras(among: $0) }
+        menuBarDropdown.model.environment.hidden = { [cleanup] in cleanup.hiddenExtras(in: $0) }
         menuBarDropdown.model.environment.isShownInMenuBar = { [cleanup] in
             cleanup.state == .expanded || cleanup.state == .expandedAll
         }

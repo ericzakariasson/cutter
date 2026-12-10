@@ -26,10 +26,10 @@ final class MenuBarDropdownModel: ObservableObject {
     /// Everything the model does to the world, replaceable in tests.
     struct Environment {
         var isAllowed: () -> Bool = { MenuBarExtrasScanner.isAllowed }
-        /// Reads every other app's menu bar items and answers on the main thread.
-        var scan: (@escaping ([OtherMenuBarItem]) -> Void) -> Void = { MenuBarExtrasScanner.scan(then: $0) }
-        /// Which of the items found are hidden. Set by the app delegate.
-        var hidden: ([OtherMenuBarItem]) -> [OtherMenuBarItem] = { $0 }
+        /// Reads the menu bar's items and answers on the main thread.
+        var scan: (@escaping (MenuBarScan) -> Void) -> Void = { MenuBarExtrasScanner.scan(then: $0) }
+        /// Which of the items found are hidden icons. Set by the app delegate.
+        var hidden: (MenuBarScan) -> [OtherMenuBarItem] = { $0.items }
         /// Whether the hidden icons are showing in the menu bar right now.
         var isShownInMenuBar: () -> Bool = { false }
         var open: (OtherMenuBarItem) -> Void = { _ in }
@@ -336,12 +336,39 @@ final class MenuBarDropdownController: KeyboardPanelController {
         guard let panel else {
             return
         }
-        let size = panel.frame.size
-        let origin = Self.origin(
-            forPanelOfSize: size, margin: ScreenshotPanelSurface.margin,
-            under: anchor(), on: screens()
+        panel.setFrameOrigin(Self.origin(
+            forPanelOfSize: panel.frame.size, margin: ScreenshotPanelSurface.margin, under: anchor(), on: screens()
+        ))
+    }
+
+    /// The panel the other panels use, with one difference: it may reach up under the
+    /// menu bar. Its window is larger than the sheet by a clear margin all round, and
+    /// the sheet hangs just under the menu bar, so the margin above it lies over the
+    /// bar. AppKit would push such a window down until all of it is below the bar,
+    /// which leaves the sheet hanging a margin's height too low.
+    override func makePanel() -> KeyPanel {
+        let panel = super.makePanel()
+        let hanging = MenuBarDropdownPanel(
+            contentRect: panel.frame, styleMask: panel.styleMask, backing: .buffered, defer: true
         )
-        panel.setFrameOrigin(origin)
+        hanging.isOpaque = panel.isOpaque
+        hanging.backgroundColor = panel.backgroundColor
+        hanging.hasShadow = panel.hasShadow
+        hanging.isFloatingPanel = panel.isFloatingPanel
+        hanging.level = panel.level
+        hanging.hidesOnDeactivate = panel.hidesOnDeactivate
+        hanging.becomesKeyOnlyIfNeeded = panel.becomesKeyOnlyIfNeeded
+        hanging.isMovableByWindowBackground = panel.isMovableByWindowBackground
+        hanging.isReleasedWhenClosed = panel.isReleasedWhenClosed
+        hanging.animationBehavior = panel.animationBehavior
+        hanging.collectionBehavior = panel.collectionBehavior
+        hanging.delegate = panel.delegate
+        hanging.onCancel = panel.onCancel
+        hanging.onKeyDown = panel.onKeyDown
+        let surface = panel.contentView
+        panel.contentView = nil
+        hanging.contentView = surface
+        return hanging
     }
 
     override func makeContent() -> (view: NSView, size: CGSize) {
@@ -373,18 +400,22 @@ final class MenuBarDropdownController: KeyboardPanelController {
         return CGRect(x: pointer.x - 12, y: bar.minY, width: 24, height: bar.height)
     }
 
-    /// Where the panel's window goes so that its sheet hangs just under the menu bar
-    /// with its right edge on the icon's, kept on the icon's display. The window is
-    /// larger than the sheet by a clear margin all round.
+    /// Where the panel's window goes so that its sheet hangs just under the menu bar,
+    /// centred under the icon and kept on the icon's display. The window is larger
+    /// than the sheet by a clear margin all round.
     static func origin(forPanelOfSize size: CGSize, margin: CGFloat, under anchor: CGRect, on screens: [MenuBarScreen]) -> CGPoint {
-        let sheet = CGSize(width: size.width - 2 * margin, height: size.height - 2 * margin)
-        var minX = anchor.maxX - sheet.width
-        var top = anchor.minY - gap
-        if let screen = screens.first(where: { $0.frame.contains(CGPoint(x: anchor.midX, y: anchor.midY)) }) ?? screens.first {
-            let inset: CGFloat = 8
-            minX = min(max(minX, screen.frame.minX + inset), screen.frame.maxX - inset - sheet.width)
-            top = min(top, screen.frame.maxY - screen.menuBarHeight - gap)
-        }
-        return CGPoint(x: (minX - margin).rounded(), y: (top - sheet.height - margin).rounded())
+        let sheet = MenuBarCleanupGeometry.dropdownSheet(
+            size: CGSize(width: size.width - 2 * margin, height: size.height - 2 * margin),
+            under: anchor, on: screens, gap: gap
+        )
+        return CGPoint(x: sheet.minX - margin, y: sheet.minY - margin)
+    }
+}
+
+/// The list's panel. It stays where it is put, also when that is partly under the
+/// menu bar: see `MenuBarDropdownController.makePanel()`.
+final class MenuBarDropdownPanel: KeyPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
     }
 }

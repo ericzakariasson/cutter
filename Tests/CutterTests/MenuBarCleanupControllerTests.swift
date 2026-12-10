@@ -921,7 +921,7 @@ private func extra(_ id: String, x: CGFloat, y: CGFloat = 975, pid: pid_t = 100)
         // The divider is at x 951 to 960, the housing ends at 900.
         let all = [extra("right", x: 1100), extra("near", x: 927), extra("far", x: 903), extra("under", x: 870)]
 
-        let hidden = controller.hiddenExtras(among: all)
+        let hidden = controller.hiddenExtras(in: MenuBarScan(items: all))
 
         // Nearest the divider first.
         #expect(hidden.map(\.id) == ["near", "far", "under"])
@@ -937,7 +937,7 @@ private func extra(_ id: String, x: CGFloat, y: CGFloat = 975, pid: pid_t = 100)
         // The divider now reaches from x -5040 to 960.
         let all = [extra("shown", x: 1100), extra("first", x: -5064), extra("second", x: -5104)]
 
-        let hidden = controller.hiddenExtras(among: all)
+        let hidden = controller.hiddenExtras(in: MenuBarScan(items: all))
 
         #expect(hidden.map(\.id) == ["first", "second"])
     }
@@ -953,12 +953,12 @@ private func extra(_ id: String, x: CGFloat, y: CGFloat = 975, pid: pid_t = 100)
         bar.runLater()
         let all = [extra("in view", x: 930), extra("clipped", x: 880), extra("left", x: 770)]
 
-        let hidden = controller.hiddenExtras(among: all)
+        let hidden = controller.hiddenExtras(in: MenuBarScan(items: all))
 
         #expect(hidden.map(\.id) == ["clipped", "left"])
         #expect(hidden.map(\.section) == [.behindHousing, .hidden])
         // On the wide display, which has no housing, nothing right of the divider is listed.
-        #expect(controller.hiddenExtras(among: [extra("wide", x: 880, y: 2280)]).isEmpty)
+        #expect(controller.hiddenExtras(in: MenuBarScan(items: [extra("wide", x: 880, y: 2280)])).isEmpty)
     }
 
     @Test func whatIsLeftOfTheSecondDividerIsMarkedAsAlwaysHidden() {
@@ -971,8 +971,85 @@ private func extra(_ id: String, x: CGFloat, y: CGFloat = 975, pid: pid_t = 100)
         })
         controller.start()
 
-        let hidden = controller.hiddenExtras(among: [extra("beyond", x: 850), extra("between", x: 910)])
+        let hidden = controller.hiddenExtras(in: MenuBarScan(items: [extra("beyond", x: 850), extra("between", x: 910)]))
 
+        #expect(hidden.map(\.id) == ["between", "beyond"])
+        #expect(hidden.map(\.section) == [.hidden, .alwaysHidden])
+    }
+
+    /// What Accessibility reports as menu bar items is more than the icons in the menu
+    /// bar: some apps also report items with no size, parked at a corner of the
+    /// display. Those are no icons, and are never listed, whether the icons are
+    /// hidden or shown. They once filled the list.
+    @Test func itemsWithoutASizeParkedAtACornerAreNotListed() {
+        let placeholders = (0..<12).map { index in
+            OtherMenuBarItem(id: "parked-\(index)", pid: 200, title: "Sample system app", detail: nil, icon: nil, frame: CGRect(x: 0, y: 0, width: 0, height: 0))
+        }
+        let real = [extra("near", x: 927), extra("right", x: 1100)]
+
+        // While the icons show: the divider is at x 951 to 960.
+        let shown = Bar()
+        let showing = shown.controller(configuration { $0.collapseOnLaunch = false })
+        showing.start()
+        shown.runLater()
+        #expect(showing.hiddenExtras(in: MenuBarScan(items: placeholders + real)).map(\.id) == ["near"])
+
+        // While they are hidden: the divider reaches from far off the screen to 960.
+        let bar = Bar()
+        let hiding = started(bar)
+        #expect(hiding.state == .collapsed)
+        #expect(hiding.hiddenExtras(in: MenuBarScan(items: placeholders + [extra("off", x: -5064), extra("right", x: 1100)])).map(\.id) == ["off"])
+    }
+
+    /// An item with a size that is not in the menu bar's row is no menu bar icon
+    /// either, wherever it stands along the row.
+    @Test func anItemOutsideTheMenuBarsRowIsNotListed() {
+        let bar = Bar()
+        let controller = bar.controller(configuration { $0.collapseOnLaunch = false })
+        controller.start()
+        bar.runLater()
+        let elsewhere = [
+            extra("below", x: 880, y: 500), extra("bottom", x: 100, y: 0), extra("other display", x: 880, y: 2280),
+        ]
+        #expect(controller.hiddenExtras(in: MenuBarScan(items: elsewhere)).isEmpty)
+    }
+
+    /// macOS reports each item once, for one display's menu bar, and Cutter's own
+    /// items with them. The divider that the others are compared with is the one
+    /// from that same report. Its window can be reported on another display, where
+    /// the same row has other numbers.
+    @Test func theDividerFromTheSameReportIsTheOneToCompareWith() {
+        let bar = Bar()
+        // The window: on the laptop's display, at x 951 to 960.
+        let controller = bar.controller(configuration { $0.collapseOnLaunch = false })
+        controller.start()
+        bar.runLater()
+        // The report: everything on the wide display's menu bar, where the divider is
+        // at x 1951 to 1960 and the other apps' icons stand around it.
+        var scan = MenuBarScan(items: [extra("left", x: 1900, y: 2275), extra("right", x: 2100, y: 2275)])
+        scan.own = [.hiddenDivider: CGRect(x: 1951, y: 2275, width: 9, height: 22)]
+
+        let hidden = controller.hiddenExtras(in: scan)
+
+        // By the window's numbers both would be right of the divider, and in another
+        // row: nothing would be listed. By the report's, one is left of it.
+        #expect(hidden.map(\.id) == ["left"])
+        #expect(hidden.map(\.section) == [.hidden])
+    }
+
+    @Test func theSecondDividerIsTakenFromTheSameReportToo() {
+        let bar = Bar()
+        let controller = bar.controller(configuration {
+            $0.collapseOnLaunch = false
+            $0.alwaysHiddenEnabled = true
+        })
+        controller.start()
+        var scan = MenuBarScan(items: [extra("between", x: 1910, y: 2275), extra("beyond", x: 1850, y: 2275)])
+        scan.own = [
+            .hiddenDivider: CGRect(x: 1951, y: 2275, width: 9, height: 22),
+            .alwaysHiddenDivider: CGRect(x: 1880, y: 2275, width: 9, height: 22),
+        ]
+        let hidden = controller.hiddenExtras(in: scan)
         #expect(hidden.map(\.id) == ["between", "beyond"])
         #expect(hidden.map(\.section) == [.hidden, .alwaysHidden])
     }
@@ -981,7 +1058,7 @@ private func extra(_ id: String, x: CGFloat, y: CGFloat = 975, pid: pid_t = 100)
         let bar = Bar()
         let controller = bar.controller(configuration { $0.isEnabled = false })
         controller.start()
-        #expect(controller.hiddenExtras(among: [extra("any", x: 100)]).isEmpty)
+        #expect(controller.hiddenExtras(in: MenuBarScan(items: [extra("any", x: 100)])).isEmpty)
     }
 
     // MARK: Opening a hidden item

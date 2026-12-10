@@ -263,6 +263,8 @@ private let wide = MenuBarScreen(
         #expect(MenuBarItem.hiddenDivider.autosaveName == "com.ericzakariasson.Cutter.statusItem.hiddenDivider")
         #expect(MenuBarItem.alwaysHiddenDivider.autosaveName == "com.ericzakariasson.Cutter.statusItem.alwaysHiddenDivider")
         #expect(Set(MenuBarItem.allCases.map(\.autosaveName)).count == 3)
+        // And each is called something of its own, which is how Cutter finds them again.
+        #expect(MenuBarItem.allCases.map(\.accessibilityLabel) == ["Cutter", "Cutter divider for hidden icons", "Cutter divider for icons that stay hidden"])
     }
 
     @Test func thePlacesAreKeptUnderTheKeysMacOSUses() {
@@ -317,6 +319,123 @@ private let wide = MenuBarScreen(
         #expect(!Geometry.isClippedByNotch(itemMinX: 924, notch: notched.notch, margin: margin))
         #expect(!Geometry.isClippedByNotch(itemMinX: 907, notch: notched.notch))
         #expect(!Geometry.isClippedByNotch(itemMinX: 0, notch: nil, margin: margin))
+    }
+}
+
+/// Which of the items that Accessibility reports are icons out of sight. The divider
+/// here is at x 951 to 960 in the laptop display's menu bar; the housing ends at 900.
+@Suite struct MenuBarHiddenKindTests {
+    private let divider = CGRect(x: 951, y: 975, width: 9, height: 22)
+    private let screens = [notched, wide]
+
+    private func kind(_ x: CGFloat, y: CGFloat = 975, width: CGFloat = 24, height: CGFloat = 22, always: CGRect? = nil, divider: CGRect? = nil) -> Geometry.HiddenKind? {
+        Geometry.hiddenKind(
+            of: CGRect(x: x, y: y, width: width, height: height),
+            divider: divider ?? self.divider, alwaysHiddenDivider: always, screens: screens
+        )
+    }
+
+    @Test func leftOfTheDividerIsHiddenAndRightOfItIsNot() {
+        #expect(kind(927) == .hidden)
+        #expect(kind(903) == .hidden)
+        #expect(kind(1100) == nil)
+        #expect(kind(960) == nil)
+    }
+
+    /// The items macOS's own menu bar app reports for what it is not showing: no
+    /// size, at the corner of the display. They are left of any divider by their
+    /// numbers, and are no icons.
+    @Test func anItemWithoutASizeIsNoIcon() {
+        #expect(kind(0, y: 0, width: 0, height: 0) == nil)
+        #expect(kind(0, y: 975, width: 0, height: 0) == nil)
+        #expect(kind(927, width: 0) == nil)
+        #expect(kind(927, height: 0) == nil)
+        // Nor are they "under the camera housing", which begins right of x 0.
+        #expect(kind(0, y: 0, width: 0, height: 0, divider: CGRect(x: -5040, y: 975, width: 6000, height: 22)) == nil)
+    }
+
+    /// The menu bar is one row. An item elsewhere on a display is not in it.
+    @Test func anItemOutsideTheDividersRowIsNoIcon() {
+        #expect(kind(927, y: 500) == nil)
+        #expect(kind(927, y: 0) == nil)
+        #expect(kind(927, y: 2280) == nil)
+        // A point or two off, as buttons of different heights are, is the same row.
+        #expect(kind(927, y: 976, height: 20) == .hidden)
+        #expect(kind(927, y: 973, height: 26) == .hidden)
+    }
+
+    @Test func whileTheDividerHidesWhatIsPushedOffIsHidden() {
+        let long = CGRect(x: -5040, y: 975, width: 6000, height: 22)
+        #expect(kind(-5064, divider: long) == .hidden)
+        #expect(kind(-5200, divider: long) == .hidden)
+        #expect(kind(1100, divider: long) == nil)
+    }
+
+    @Test func leftOfTheSecondDividerIsAlwaysHidden() {
+        let second = CGRect(x: 880, y: 975, width: 9, height: 22)
+        #expect(kind(910, always: second) == .hidden)
+        #expect(kind(850, always: second) == .alwaysHidden)
+        #expect(kind(1100, always: second) == nil)
+    }
+
+    /// Right of the divider and in the menu bar, an icon that starts left of where
+    /// the housing ends is under it.
+    @Test func rightOfTheDividerButUnderTheHousingIsBehindIt() {
+        let farLeft = CGRect(x: 800, y: 975, width: 9, height: 22)
+        #expect(kind(880, divider: farLeft) == .behindHousing)
+        #expect(kind(930, divider: farLeft) == nil)
+        #expect(kind(770, divider: farLeft) == .hidden)
+    }
+
+    /// On a display without a housing nothing is behind one: everything is measured
+    /// in that display's row, the divider included.
+    @Test func onADisplayWithoutAHousingOnlyTheDividerDecides() {
+        let onWide = CGRect(x: 1951, y: 2275, width: 9, height: 22)
+        #expect(kind(1900, y: 2275, divider: onWide) == .hidden)
+        #expect(kind(2100, y: 2275, divider: onWide) == nil)
+        // The same x in the laptop display's row is another row.
+        #expect(kind(1900, y: 975, divider: onWide) == nil)
+    }
+}
+
+/// Where the list of hidden icons hangs.
+@Suite struct MenuBarDropdownPlaceTests {
+    private let size = CGSize(width: 300, height: 316)
+    private let screens = [notched, wide]
+
+    @Test func centredUnderTheIconJustBelowTheMenuBar() {
+        let sheet = Geometry.dropdownSheet(size: size, under: CGRect(x: 1200, y: 967, width: 36, height: 33), on: screens)
+        #expect(sheet == CGRect(x: 1068, y: 647, width: 300, height: 316))
+        #expect(sheet.midX == 1218)
+        #expect(sheet.maxY == 963)
+    }
+
+    @Test func keptOnTheIconsDisplayAtEitherEdge() {
+        let right = Geometry.dropdownSheet(size: size, under: CGRect(x: 1560, y: 967, width: 36, height: 33), on: screens)
+        #expect(right.maxX == 1592)
+        let left = Geometry.dropdownSheet(size: size, under: CGRect(x: 4, y: 967, width: 36, height: 33), on: screens)
+        #expect(left.minX == 8)
+    }
+
+    /// On a display that stands above the first and begins left of it, with a menu
+    /// bar of another height: that display's numbers decide, not the first one's.
+    @Test func onAnotherDisplayByThatDisplaysOwnNumbers() {
+        let sheet = Geometry.dropdownSheet(size: size, under: CGRect(x: 2000, y: 2270, width: 36, height: 30), on: screens)
+        #expect(sheet.midX == 2018)
+        #expect(sheet.maxY == 2266)
+        #expect(sheet.minY > 1000)
+        let edge = Geometry.dropdownSheet(size: size, under: CGRect(x: 2580, y: 2270, width: 36, height: 30), on: screens)
+        #expect(edge.maxX == 2592)
+        let far = Geometry.dropdownSheet(size: size, under: CGRect(x: -398, y: 2270, width: 36, height: 30), on: screens)
+        #expect(far.minX == -392)
+    }
+
+    /// The sheet never reaches up into the menu bar, wherever the anchor says it is.
+    @Test func neverOverTheMenuBar() {
+        let high = Geometry.dropdownSheet(size: size, under: CGRect(x: 1200, y: 995, width: 36, height: 5), on: screens)
+        #expect(high.maxY == 963)
+        let onWide = Geometry.dropdownSheet(size: size, under: CGRect(x: 2000, y: 2295, width: 36, height: 5), on: screens)
+        #expect(onWide.maxY == 2266)
     }
 }
 

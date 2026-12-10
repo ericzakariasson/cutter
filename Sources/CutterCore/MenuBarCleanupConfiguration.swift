@@ -100,6 +100,16 @@ public enum MenuBarItem: String, CaseIterable, Sendable {
         "com.ericzakariasson.Cutter.statusItem.\(rawValue)"
     }
 
+    /// What the item is called to Accessibility, which is also how Cutter finds its own
+    /// items again among the menu bar items that Accessibility reports.
+    public var accessibilityLabel: String {
+        switch self {
+        case .main: return "Cutter"
+        case .hiddenDivider: return "Cutter divider for hidden icons"
+        case .alwaysHiddenDivider: return "Cutter divider for icons that stay hidden"
+        }
+    }
+
     /// The key macOS keeps the item's place under, in the app's own settings. The
     /// number counts from the right end of the menu bar: a larger one is further left.
     public var preferredPositionKey: String {
@@ -275,6 +285,67 @@ public enum MenuBarCleanupGeometry {
     /// hidden ones. Both are measured along the same menu bar.
     public static func itemIsHidden(itemMaxX: CGFloat, dividerMinX: CGFloat) -> Bool {
         itemMaxX <= dividerMinX + 1
+    }
+
+    /// Why another app's menu bar item is out of sight.
+    public enum HiddenKind: Equatable, Sendable {
+        /// Left of the divider.
+        case hidden
+        /// Left of the always-hidden divider too.
+        case alwaysHidden
+        /// Right of the divider, but under a camera housing.
+        case behindHousing
+    }
+
+    /// Whether an item that Accessibility reports is one of the icons Cutter's list is
+    /// for, and why it is out of sight. Nil for everything else.
+    ///
+    /// What Accessibility reports as menu bar items is more than the icons in the menu
+    /// bar. Some apps, macOS's own Control Center among them, also report items with
+    /// no size, parked at a corner of the display. So an item counts only when it has
+    /// a size and stands in the same row as Cutter's divider, which is the menu bar.
+    /// Only then is it asked on which side of the divider it is, or whether it is
+    /// under a camera housing.
+    ///
+    /// All the rectangles come from the same place, the divider's too: macOS reports
+    /// each item once, for one display's menu bar, and comparing an item with a
+    /// divider measured on another display's would compare two different rows.
+    public static func hiddenKind(
+        of item: CGRect, divider: CGRect, alwaysHiddenDivider: CGRect? = nil, screens: [MenuBarScreen]
+    ) -> HiddenKind? {
+        guard item.width >= 1, item.height >= 1, divider.height > 0,
+              abs(item.midY - divider.midY) <= max(item.height, divider.height) / 2
+        else {
+            return nil
+        }
+        if itemIsHidden(itemMaxX: item.maxX, dividerMinX: divider.minX) {
+            if let alwaysHiddenDivider, itemIsHidden(itemMaxX: item.maxX, dividerMinX: alwaysHiddenDivider.minX) {
+                return .alwaysHidden
+            }
+            return .hidden
+        }
+        let middle = CGPoint(x: item.midX, y: item.midY)
+        if let screen = screens.first(where: { $0.hasInMenuBar(middle) }),
+           isClippedByNotch(itemMinX: item.minX, notch: screen.notch) {
+            return .behindHousing
+        }
+        return nil
+    }
+
+    /// Where the list of hidden icons hangs: a sheet of this size just under the menu
+    /// bar, centred under Cutter's icon and kept on the icon's display. Returns the
+    /// sheet's rectangle.
+    public static func dropdownSheet(
+        size: CGSize, under anchor: CGRect, on screens: [MenuBarScreen], gap: CGFloat = 4, inset: CGFloat = 8
+    ) -> CGRect {
+        var minX = anchor.midX - size.width / 2
+        var top = anchor.minY - gap
+        let middle = CGPoint(x: anchor.midX, y: anchor.midY)
+        if let screen = screens.first(where: { $0.frame.contains(middle) }) ?? screens.first {
+            minX = max(min(minX, screen.frame.maxX - inset - size.width), screen.frame.minX + inset)
+            top = min(top, screen.frame.maxY - screen.menuBarHeight - gap)
+        }
+        return CGRect(x: minX.rounded(), y: (top - size.height).rounded(), width: size.width, height: size.height)
     }
 
     /// Where the pointer has to be for resting or scrolling to show the hidden icons:
