@@ -18,6 +18,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var failedRegistrations: [WindowAction: OSStatus] = [:]
     /// A one-line note about the last change, shown under the shortcut list.
     @Published private(set) var notice: String?
+    /// How the menu bar is tidied.
+    @Published private(set) var menuBar: MenuBarCleanupConfiguration
+    /// A line about the divider when it cannot hide anything, shown with the settings.
+    @Published var menuBarNotice: String?
 
     let permission: AccessibilityPermission
     let recorder = ShortcutRecorder()
@@ -36,8 +40,21 @@ final class AppModel: ObservableObject {
     var copyTextFromScreenRegion: (() -> Void)?
     /// Set by the app delegate; captures a part of the screen and opens it in Markup.
     var captureAndMarkUp: (() -> Void)?
+    /// Set by the app delegate; shows the hidden menu bar icons, or hides them again.
+    var toggleHiddenMenuBarIcons: (() -> Void)?
+    /// Set by the app delegate; opens the list of the hidden menu bar icons, or closes it.
+    var toggleMenuBarDropdown: (() -> Void)?
+    /// Set by the app delegate; shows the always-hidden menu bar icons as well.
+    var showAllMenuBarIcons: (() -> Void)?
+    /// Set by the app delegate; puts the dividers back beside Cutter's icon.
+    var resetMenuBarDividers: (() -> Void)?
+    /// Set by the app delegate; called when the menu bar settings have changed.
+    var menuBarDidChange: ((MenuBarCleanupConfiguration) -> Void)?
+    /// Set by the app delegate; called when Cutter's menu opens and closes.
+    var menuOpenDidChange: ((Bool) -> Void)?
 
     private let store: ShortcutStore
+    private let menuBarStore: MenuBarCleanupStore
     private let hotKeys: HotKeyRegistering
     private let act: (WindowAction) throws -> Void
     private let menuAnswersTo: (KeyCombo) -> Bool
@@ -50,12 +67,15 @@ final class AppModel: ObservableObject {
     ///   - menuAnswersTo: whether the open menu runs a shortcut's item by itself.
     init(
         store: ShortcutStore = ShortcutStore(),
+        menuBarStore: MenuBarCleanupStore = MenuBarCleanupStore(),
         permission: AccessibilityPermission = AccessibilityPermission(),
         hotKeys: HotKeyRegistering = HotKeyCenter(),
         act: ((WindowAction) throws -> Void)? = nil,
         menuAnswersTo: @escaping (KeyCombo) -> Bool = KeyComboFormatter.menuAnswers(to:)
     ) {
         self.store = store
+        self.menuBarStore = menuBarStore
+        self.menuBar = menuBarStore.load()
         self.permission = permission
         self.hotKeys = hotKeys
         self.menuAnswersTo = menuAnswersTo
@@ -100,6 +120,10 @@ final class AppModel: ObservableObject {
             captureAndMarkUp?()
             return
         }
+        if action.behavior == .toggleHiddenMenuBarIcons {
+            toggleHiddenMenuBarIcons?()
+            return
+        }
         do {
             try act(action)
         } catch WindowManagerError.accessibilityNotGranted {
@@ -127,17 +151,29 @@ final class AppModel: ObservableObject {
         configurationDidChange()
     }
 
+    /// Changes how the menu bar is tidied, saves it, and tells whoever does the tidying.
+    func setMenuBar(_ configuration: MenuBarCleanupConfiguration) {
+        guard configuration != menuBar else {
+            return
+        }
+        menuBar = configuration
+        menuBarStore.save(configuration)
+        menuBarDidChange?(configuration)
+    }
+
     /// While Cutter's menu is open, its items answer to the same keys as the global
     /// shortcuts. The global ones step aside so that one key press runs an action once.
     /// A shortcut the menu does not answer to stays registered, so it keeps working.
     func menuDidOpen() {
         isMenuOpen = true
         syncHotKeys()
+        menuOpenDidChange?(true)
     }
 
     func menuDidClose() {
         isMenuOpen = false
         syncHotKeys()
+        menuOpenDidChange?(false)
     }
 
     private func configurationDidChange() {

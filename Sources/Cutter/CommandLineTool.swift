@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import CutterCore
 import ServiceManagement
+import SwiftUI
 
 /// Checks that run instead of the menu bar app:
 ///
@@ -33,6 +34,8 @@ enum CommandLineTool {
             return ClipboardPanelSnapshot.run(to: arguments.dropFirst().first, state: arguments.dropFirst(2).first)
         case "--snapshot-menu-bar-icon":
             return snapshotMenuBarIcon(to: arguments.dropFirst().first)
+        case "--snapshot-menu-bar-list":
+            return snapshotMenuBarList(to: arguments.dropFirst().first, state: arguments.dropFirst(2).first)
         #endif
         default:
             return nil
@@ -42,6 +45,9 @@ enum CommandLineTool {
     /// Prints what Cutter sees. It only reads: it changes no setting and registers no
     /// shortcut, so it is safe to run while Cutter is in use.
     private static func diagnose() {
+        // Before anything is asked about the screens: without it, macOS answers as if
+        // only the first display had a menu bar.
+        _ = NSApplication.shared
         print("Cutter \(AppInfo.version) (\(Bundle.main.bundleIdentifier ?? "no bundle identifier"))")
         print("Location: \(Bundle.main.bundlePath)")
         print("Accessibility access: \(AXIsProcessTrusted() ? "allowed" : "not allowed")")
@@ -57,6 +63,15 @@ enum CommandLineTool {
         let order = layout.displayOrder.map { String($0 + 1) }.joined(separator: ", ")
         print("Order for moving between displays: \(order)")
 
+        print("Menu bars:")
+        let menuBarScreens = MenuBarCleanupController.currentScreens()
+        for line in menuBarLines(for: menuBarScreens) {
+            print("  \(line)")
+        }
+        for line in menuBarCleanupLines(MenuBarCleanupStore().load(), screens: menuBarScreens) {
+            print(line)
+        }
+
         let configuration = ShortcutStore().load()
         print("Shortcuts:")
         for action in WindowAction.allCases {
@@ -64,6 +79,44 @@ enum CommandLineTool {
             let shortcut = configuration.shortcut(for: action).map(KeyComboFormatter.string(for:)) ?? "-"
             print("  \(title)\(shortcut)")
         }
+    }
+
+    /// One line for each display: how high its menu bar is, and how much of it lies
+    /// right of the camera housing, which is all the room the icons have there.
+    static func menuBarLines(for screens: [MenuBarScreen]) -> [String] {
+        screens.enumerated().map { index, screen in
+            var line = "\(index + 1). \(Int(screen.menuBarHeight)) pt high"
+            if screen.menuBarHeight == 0 {
+                line += " (hidden, or none on this display)"
+            }
+            if let room = screen.roomRightOfNotch {
+                line += "; camera housing: yes, with \(Int(room)) pt of menu bar right of it"
+            } else {
+                line += "; camera housing: no, all \(Int(screen.frame.width)) pt shared with the menus of the app in front"
+            }
+            return line
+        }
+    }
+
+    /// What the saved settings say about tidying the menu bar. The settings only: the
+    /// running Cutter knows whether the icons are hidden right now, and says so in
+    /// its log.
+    static func menuBarCleanupLines(_ configuration: MenuBarCleanupConfiguration, screens: [MenuBarScreen]) -> [String] {
+        var lines: [String] = []
+        if configuration.isEnabled {
+            let length = MenuBarCleanupGeometry.collapsedLength(screenWidths: screens.map(\.frame.width))
+            var line = "Menu bar cleanup: on; hides again after: \(configuration.autoRehideDelay.title.lowercased())"
+            line += "; hides at launch: \(configuration.collapseOnLaunch ? "yes" : "no")"
+            line += "; second divider: \(configuration.alwaysHiddenEnabled ? "yes" : "no")"
+            line += "; shows on resting: \(configuration.revealOnHover ? "yes" : "no")"
+            line += "; shows on scrolling: \(configuration.revealOnScroll ? "yes" : "no")"
+            lines.append(line)
+            lines.append("  A hiding divider is \(Int(length)) pt long with these displays.")
+        } else {
+            lines.append("Menu bar cleanup: off")
+        }
+        lines.append("  If Cutter's icon is not in the menu bar, look under System Settings > Menu Bar > Allow in the Menu Bar: macOS leaves out the icons of apps switched off there, without saying so.")
+        return lines
     }
 
     private static func describe(_ rect: CGRect) -> String {
@@ -85,6 +138,7 @@ enum CommandLineTool {
         let permission = AccessibilityPermission { isTrusted }
         let model = AppModel(
             store: ShortcutStore(storage: InMemoryShortcutStorage()),
+            menuBarStore: MenuBarCleanupStore(storage: InMemoryShortcutStorage()),
             permission: permission,
             hotKeys: NoHotKeys()
         )
@@ -111,6 +165,23 @@ enum CommandLineTool {
             // Maximize's default, given to another action: Settings then says who lost it.
             model.setShortcut(KeyCombo(keyCode: KeyCode.returnKey, modifiers: ShortcutConfiguration.defaultModifiers), for: .toggleFullScreen)
             try snapshot(window, to: "\(directory)/settings-access-allowed.png")
+
+            // All of the settings at once, however tall: the window itself scrolls
+            // where the screen is too short for them.
+            let whole = AppModel(
+                store: ShortcutStore(storage: InMemoryShortcutStorage()),
+                menuBarStore: MenuBarCleanupStore(storage: InMemoryShortcutStorage()),
+                permission: AccessibilityPermission { true },
+                hotKeys: NoHotKeys()
+            )
+            let controller = NSHostingController(rootView: SettingsView(
+                model: whole, permission: whole.permission, recorder: whole.recorder, loginItem: whole.loginItem, maxHeight: 5000
+            ))
+            let tall = NSWindow(contentViewController: controller)
+            tall.styleMask = [.titled]
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            tall.setContentSize(controller.view.fittingSize)
+            try snapshot(tall, to: "\(directory)/settings-whole.png")
         } catch {
             print("Failed: \(error.localizedDescription)")
             return 1
@@ -181,6 +252,59 @@ enum CommandLineTool {
         } catch {
             print("Failed: \(error.localizedDescription)")
             return 1
+        }
+    }
+
+    /// Draws the list of hidden menu bar icons without showing it, with made-up items:
+    /// no app's menu bar is read. `empty` draws it with nothing hidden, `access`
+    /// without Accessibility access.
+    private static func snapshotMenuBarList(to path: String?, state: String? = nil) -> Int32 {
+        guard let path else {
+            print("usage: Cutter --snapshot-menu-bar-list <file.png> [list | empty | access]")
+            return 2
+        }
+        _ = NSApplication.shared
+        var environment = MenuBarDropdownModel.Environment()
+        environment.isAllowed = { state != "access" }
+        environment.scan = { $0(state == "empty" ? [] : sampleExtras()) }
+        environment.log = { _ in }
+        let model = MenuBarDropdownModel(environment: environment)
+        model.reload()
+        if state != "empty", state != "access" {
+            model.selection = 1
+        }
+        let view = NSHostingView(rootView: MenuBarDropdownView(model: model, opaqueBackground: true))
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: MenuBarDropdownView.size),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.contentView = view
+        do {
+            try snapshot(window, to: path)
+            return 0
+        } catch {
+            print("Failed: \(error.localizedDescription)")
+            return 1
+        }
+    }
+
+    /// Made-up menu bar items for the drawing: names that are no app's, with symbols
+    /// for icons.
+    static func sampleExtras() -> [OtherMenuBarItem] {
+        let samples: [(title: String, detail: String?, symbol: String, section: OtherMenuBarItem.Section)] = [
+            ("Sample Timer", nil, "timer", .hidden),
+            ("Sync status", "Sample Notes", "arrow.triangle.2.circlepath", .hidden),
+            ("Sample Weather", nil, "cloud.sun", .hidden),
+            ("Sample Radio", nil, "dot.radiowaves.left.and.right", .hidden),
+            ("Sample Backup", nil, "externaldrive", .alwaysHidden),
+        ]
+        return samples.enumerated().map { index, sample in
+            OtherMenuBarItem(
+                id: "sample-\(index)", pid: 0, title: sample.title, detail: sample.detail,
+                icon: NSImage(systemSymbolName: sample.symbol, accessibilityDescription: nil),
+                frame: CGRect(x: CGFloat(-100 - 30 * index), y: 0, width: 24, height: 24),
+                section: sample.section
+            )
         }
     }
 

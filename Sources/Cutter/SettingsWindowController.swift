@@ -5,7 +5,16 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let model: AppModel
     private var sizeObservation: NSKeyValueObservation?
 
-    private(set) lazy var window: NSWindow = makeWindow()
+    private(set) lazy var window: NSWindow = {
+        isWindowMade = true
+        return makeWindow()
+    }()
+    private var isWindowMade = false
+
+    /// Whether the settings window is on screen. Asking does not make the window.
+    var isOpen: Bool {
+        isWindowMade && window.isVisible
+    }
 
     init(model: AppModel) {
         self.model = model

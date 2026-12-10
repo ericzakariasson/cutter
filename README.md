@@ -1,6 +1,6 @@
 # Cutter
 
-A macOS menu bar app that moves and resizes the focused window with global keyboard shortcuts. Other shortcuts show your most recent screenshots, open the emoji picker, and bring up what you copied lately. Two more actions, without a shortcut until you give them one, copy the text in a part of the screen and capture a part of it straight into Markup.
+A macOS menu bar app that moves and resizes the focused window with global keyboard shortcuts. Other shortcuts show your most recent screenshots, open the emoji picker, and bring up what you copied lately. Two more actions, without a shortcut until you give them one, copy the text in a part of the screen and capture a part of it straight into Markup. Cutter can also keep menu bar icons out of the way behind a divider.
 
 ![Animation of Cutter's default shortcuts. On two displays, one above the other, a window takes the left half of the lower display with ⌃⌘←, the right half with ⌃⌘→ and the whole visible area with ⌃⌘↩, then moves to the display above with ⌃⌘↑ and back down with ⌃⌘↓.](docs/demo.gif)
 
@@ -21,6 +21,7 @@ The animation is drawn by `./scripts/make-demo.sh` from the app's own placement 
 | Show Clipboard History (what you copied lately, to paste again) | ⌃⌘V |
 | Copy Text from Screen Region (select a part of the screen; the text in it is copied) | none |
 | Capture and Mark Up (select a part of the screen; it is saved as a screenshot and opens in Markup) | none |
+| Toggle Hidden Menu Bar Icons (shows the icons kept left of Cutter's divider in the menu bar, or hides them again) | none |
 
 Every shortcut can be changed or removed in the settings window. With several displays, a placement applies to the display the window is on.
 
@@ -84,6 +85,33 @@ Two actions begin with macOS's own selection, the crosshair of ⇧⌘4: drag ove
 - **Permission.** The capturing is done by macOS's screenshot tool on Cutter's behalf, and macOS can ask for Screen Recording access for Cutter the first time. Without it the tool captures nothing useful.
 - **The log** has outcomes, the number of lines and how long reading took. The text that was read is never in it, and neither is a file's name or path.
 - **Not yet seen on a screen.** Neither action has been run for real: tests put a made-up picture where the screenshot tool would write one. Not tried: the crosshair coming up from a shortcut or the menu, what macOS asks about Screen Recording, and Markup opening on a fresh capture.
+
+## Menu bar cleanup
+
+Cutter can keep menu bar icons out of the way. It puts a divider, a thin upright line, in the menu bar just left of its own icon. Icons left of the divider are hidden. A click on Cutter's icon lists them, and choosing one in the list opens it.
+
+| To | Do this |
+| --- | --- |
+| See the hidden icons | Click Cutter's icon |
+| Open one | Click it in the list, or choose it with ↑ ↓ and press ↩ |
+| Show them in the menu bar itself, or hide them there again | Show in menu bar in the list (Space), Toggle Hidden Menu Bar Icons in Cutter's menu, or a shortcut you gave that action |
+| Hide an icon | Hold ⌘ and drag it to the left of the divider, while the icons show in the menu bar |
+| Keep an icon in view | Hold ⌘ and drag it to the right of the divider |
+| Open Cutter's menu | Right-click Cutter's icon, or Control-click it |
+
+- **A click on Cutter's icon no longer opens its menu.** While the cleanup is on, the click opens the list and the menu is on the right button. Switch the cleanup off under Settings > Menu bar and every click opens the menu as before, and the divider is gone.
+- **The list.** Each row is another app's icon in the menu bar: the app's icon, and the item's own title where it has one, otherwise the app's name. Cutter reads them through the Accessibility access it has for moving windows, each time the list opens, and keeps them only while it is open. Nothing about another app's icon is logged or saved. Without the access the list says so, and Show in menu bar still works. Esc or a click elsewhere closes the list.
+- **Opening an item** shows the hidden icons in the menu bar and presses the item there once macOS has put it back, so its menu opens where it belongs; an item that is off the screen would open its menu off the screen. The icons hide again by the usual count. An item that takes no press has its app brought forward instead.
+- **How it hides.** To hide, Cutter makes its divider very long, which pushes everything left of it off the screen; to show, it makes it short again. Nothing is done to the other apps' icons. The length is twice the width of your widest display, and never under 500 or over 10,000 points: every display shows the same icons, so a length fit for a laptop's display would leave them in view on a wider one beside it. It is worked out again when a display is plugged in or taken away.
+- **When they hide.** When Cutter starts, and 10 seconds after they were shown in the menu bar. The count stands still while the list, Cutter's menu or its settings are open, while an item opened from the list has its menu up, and while the pointer is in the menu bar. Settings has Off, 5, 10, 15 and 30 seconds, and a switch for hiding at launch.
+- **Where Cutter's items start out.** Cutter's icon at the right end of the other apps' icons and the divider just left of it. Every other app's icon is then left of the divider, and hidden: drag the ones you want in view to the right of the divider. At that end Cutter's icon is as far from a MacBook's camera housing as it can be. An item you have dragged keeps the place you gave it; Reset positions under Settings > Menu bar puts all of Cutter's items back.
+- **A divider right of Cutter's icon hides nothing.** Dragged there, it would push Cutter's icon off the screen with the rest. Cutter checks the order before every hiding and leaves the divider short when it is wrong; Settings then says so. A moment after every hiding it also looks where its own icon is: if the icon is off every display, under a camera housing or within 24 points of one, the hiding is undone.
+- **A MacBook's camera housing.** On a display with one, the icons have only the part of the menu bar right of it; `--diagnose` says how many points that is. When there is not room for all, macOS leaves the leftmost ones out, also while the hidden icons are shown. The list has those too, marked as behind the camera housing.
+- **A second divider, off by default,** for icons that stay hidden when the others show. It is a dashed line left of the first. Its icons are in the list as well. ⌥-click Cutter's icon, or choose Show All Menu Bar Icons in its menu, to show them in the menu bar until the next hiding.
+- **Showing without a click, off by default.** Two switches: show the hidden icons in the menu bar when the pointer rests for a moment there, and show them on scrolling down there, hide them on scrolling up. Both count on the right half of the menu bar only. While one is on, Cutter is told where the pointer moves or which way a scroll goes, in every app; it looks at nothing but whether the pointer is in the menu bar. With both off it is told nothing.
+- **The dividers stay in the menu bar.** Cutter never hides them by taking them out, and makes them short before it quits, also when it is ended with `kill`.
+- **macOS has a switch of its own.** Under System Settings > Menu Bar > Allow in the Menu Bar, macOS 26 can leave an app's icon out altogether, without telling the app. If Cutter's icon is missing, look there.
+- **The log** has where Cutter's own icon and dividers are, in points, how long a hiding divider is, and how many items the list had. Nothing else about any other app's icon is logged.
 
 ## Emoji picker
 
@@ -200,7 +228,7 @@ Run the tests with `./scripts/test.sh`.
 
 Cutter needs Accessibility access to move other apps' windows. On first launch it opens its settings window and explains this. Click **Open Accessibility Settings…**, turn on Cutter in the list, and the shortcuts start working without a relaunch. Until then Cutter registers none of its window shortcuts, so it does not swallow key presses it cannot act on. Showing the recent screenshots, opening the emoji picker and showing the clipboard history work without it; pasting from the history does not.
 
-Cutter has no Dock icon. Open its settings from the menu bar icon, or by opening the app again while it runs.
+Cutter has no Dock icon. Open its settings from the menu of its menu bar icon (a right-click, while the menu bar cleanup is on), or by opening the app again while it runs.
 
 ## Signing
 
@@ -218,7 +246,7 @@ macOS ties the Accessibility permission to the app's code signature. So that the
 build/Cutter.app/Contents/MacOS/Cutter --diagnose
 ```
 
-prints the screens Cutter sees and the configured shortcuts. It only reads, so it is safe while Cutter is running. Run from a terminal, its "Accessibility access" line reports the terminal's permission, not Cutter's.
+prints the screens Cutter sees, how high the menu bar is on each and how much room the icons have beside a camera housing, the menu bar cleanup settings, and the configured shortcuts. It only reads, so it is safe while Cutter is running. Run from a terminal, its "Accessibility access" line reports the terminal's permission, not Cutter's.
 
 ```sh
 open -n build/Cutter.app --stdout /tmp/cutter-self-test.log --args --self-test
@@ -240,7 +268,7 @@ Add a case to `WindowAction` in `Sources/CutterCore/WindowAction.swift` with a t
 - `Sources/CutterDemo`: draws the animation above, `docs/demo.gif`, off-screen. Run `./scripts/make-demo.sh` to regenerate it after changing the placements or the default shortcuts; add `--mp4 <file>` for an H.264 movie as well.
 - `scripts`: building, signing and testing. `make-icon.swift` draws `Support/AppIcon.icns`.
 
-The icon in the menu bar is not a file. `MenuBarIcon` in `Sources/Cutter` draws it: a window with rounded corners and its left half filled, as a template image that macOS colours for a light or a dark menu bar.
+The icon in the menu bar is not a file. `MenuBarIcon` in `Sources/Cutter` draws it: a window with rounded corners and its left half filled, as a template image that macOS colours for a light or a dark menu bar. The dividers of the menu bar cleanup are drawn the same way, in `MenuBarCleanupController`; the list of hidden icons is `MenuBarDropdown` with `MenuBarExtras`, and the sums are in `MenuBarCleanupConfiguration` in `Sources/CutterCore`.
 
 ## Known limits
 

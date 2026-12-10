@@ -89,7 +89,7 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
     @Test func theEmojiPickerIsCalledWhatMacOSCallsIt() {
         #expect(WindowAction.emojiAndSymbols.title == "Show Emoji & Symbols")
         #expect(WindowAction.emojiAndSymbols.rawValue == "emojiAndSymbols")
-        #expect(Array(WindowAction.allCases.suffix(4).prefix(2)) == [.emojiAndSymbols, .clipboardHistory])
+        #expect(Array(WindowAction.allCases.suffix(5).prefix(2)) == [.emojiAndSymbols, .clipboardHistory])
         #expect(!WindowAction.emojiAndSymbols.movesBetweenDisplays)
     }
 
@@ -106,7 +106,9 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
     /// access, so its shortcut stays live without it too.
     @Test func onlyWhatMovesAWindowNeedsAccessibilityAccess() {
         for action in WindowAction.allCases {
-            let movesNoWindow: [WindowAction] = [.recentScreenshots, .emojiAndSymbols, .clipboardHistory, .ocrScreenRegion, .captureAndMarkUp]
+            let movesNoWindow: [WindowAction] = [
+                .recentScreenshots, .emojiAndSymbols, .clipboardHistory, .ocrScreenRegion, .captureAndMarkUp, .toggleHiddenMenuBarIcons,
+            ]
             #expect(action.needsAccessibility == !movesNoWindow.contains(action))
         }
     }
