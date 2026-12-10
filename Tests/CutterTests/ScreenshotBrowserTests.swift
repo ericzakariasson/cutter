@@ -493,7 +493,6 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
     private final class Session {
         let controller = ScreenshotPanelController()
         var reasons: [ScreenshotPanelController.CloseReason] = []
-        var mouseButtonDown = true
         var answer: [Screenshot] = screenshots(6)
         /// Folder reads the model has asked for and that have not answered yet.
         var pendingReads: [() -> Void] = []
@@ -502,7 +501,9 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
         init() {
             controller.listensToTheSystem = false
             controller.onClose = { [unowned self] in reasons.append($0) }
-            controller.isMouseButtonDown = { [unowned self] in mouseButtonDown }
+            // No test drags anything.
+            controller.startDrag = { _ in true }
+            controller.log = { _ in }
             // Nothing real is read, opened, copied or revealed.
             controller.model.environment.location = { (URL(fileURLWithPath: "/samples", isDirectory: true), nil) }
             controller.model.environment.find = { [unowned self] _, _ in answer }
@@ -660,32 +661,6 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
         #expect(session.controller.isOpen)
     }
 
-    /// After a drag out there is no click elsewhere, and the user's next move is in the
-    /// app the screenshot went to. The panel must not sit there holding the keyboard.
-    @Test func thePanelClosesWhenADragOutOfItEnds() {
-        let session = Session()
-        session.open()
-        session.mouseButtonDown = true
-        session.controller.model.dragBegan(at: 2)
-        #expect(session.controller.model.selection == 2)
-
-        session.controller.checkWhetherDragEnded()
-        #expect(session.reasons.isEmpty)
-
-        session.mouseButtonDown = false
-        session.controller.checkWhetherDragEnded()
-        #expect(session.reasons == [.dragEnded])
-        #expect(!session.controller.isOpen)
-    }
-
-    @Test func withoutADragTheMouseButtonMeansNothing() {
-        let session = Session()
-        session.open()
-        session.mouseButtonDown = false
-        session.controller.checkWhetherDragEnded()
-        #expect(session.reasons.isEmpty)
-    }
-
     @Test func escapeAndTheThreeActionsCloseThePanel() {
         for command in [ScreenshotBrowserModel.Command.close, .edit, .open, .copy, .reveal] {
             let session = Session()
@@ -709,7 +684,7 @@ private func keyDown(_ keyCode: UInt16, _ characters: String = "", _ modifiers: 
         session.controller.close(.clickElsewhere)
         session.controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
         session.controller.close(.command)
-        session.controller.checkWhetherDragEnded()
+        session.controller.dragSessionEnded(operation: .copy)
         session.controller.loadingPatienceRanOut()
         #expect(session.reasons == [.clickElsewhere])
     }

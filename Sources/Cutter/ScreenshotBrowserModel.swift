@@ -72,8 +72,6 @@ final class ScreenshotBrowserModel: ObservableObject {
         var log: (String) -> Void = { NSLog("Cutter: screenshots: %@", $0) }
         var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         var close: () -> Void = {}
-        /// A screenshot is being dragged out of the panel.
-        var dragBegan: () -> Void = {}
     }
 
     /// How many screenshots the panel lists.
@@ -320,13 +318,12 @@ final class ScreenshotBrowserModel: ObservableObject {
         act(on: screenshot, environment.reveal)
     }
 
-    /// The screenshot at this index is being dragged out. It becomes the selection, and
-    /// the panel is told, so that it can close when the drag is over.
-    func dragBegan(at index: Int) {
-        if screenshots.indices.contains(index) {
+    /// This screenshot is being dragged out. It becomes the selection, as a file picked
+    /// up in Finder does, so a panel that comes back after the drag has it selected.
+    func select(_ screenshot: Screenshot) {
+        if let index = screenshots.firstIndex(of: screenshot) {
             selection = index
         }
-        environment.dragBegan()
     }
 
     private func act(on screenshot: Screenshot?, _ action: (URL) -> Void) {
