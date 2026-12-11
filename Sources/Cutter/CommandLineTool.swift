@@ -299,7 +299,8 @@ enum CommandLineTool {
         let model = MenuBarDropdownModel(environment: environment)
         model.reload()
         if !model.items.isEmpty {
-            model.selection = 1
+            // The row with a count: how the count looks on a chosen row is in the drawing.
+            model.selection = 2
         }
         return model
     }
@@ -314,22 +315,27 @@ enum CommandLineTool {
             let round = index / samples.count + 1
             return OtherMenuBarItem(
                 id: "sample-\(index)", pid: 0, title: round > 1 ? "\(sample.title) \(round)" : sample.title,
-                detail: sample.detail, icon: sample.icon, frame: sample.frame, section: sample.section
+                detail: sample.detail, badge: sample.badge, icon: sample.icon, frame: sample.frame, section: sample.section
             )
         }
     }
 
     static func sampleExtras() -> [OtherMenuBarItem] {
-        let samples: [(title: String, detail: String?, symbol: String, section: OtherMenuBarItem.Section)] = [
-            ("Sample Timer", nil, "timer", .hidden),
-            ("Sync status", "Sample Notes", "arrow.triangle.2.circlepath", .hidden),
-            ("Sample Weather", nil, "cloud.sun", .hidden),
-            ("Sample Radio", nil, "dot.radiowaves.left.and.right", .hidden),
-            ("Sample Backup", nil, "externaldrive", .alwaysHidden),
+        // What each made-up item says of itself, as an item in the menu bar would:
+        // nothing, a title of its own, a count with a space before it, a lone dot,
+        // or a count and a description.
+        let samples: [(title: String?, description: String?, app: String, symbol: String, section: OtherMenuBarItem.Section)] = [
+            (nil, nil, "Sample Timer", "timer", .hidden),
+            ("Sync status", nil, "Sample Notes", "arrow.triangle.2.circlepath", .hidden),
+            (" 3", nil, "Sample Mail", "envelope", .hidden),
+            (nil, nil, "Sample Weather", "cloud.sun", .hidden),
+            ("●", nil, "Sample Radio", "dot.radiowaves.left.and.right", .hidden),
+            ("99+", "Inbox", "Sample Chat", "bubble.left", .alwaysHidden),
         ]
         return samples.enumerated().map { index, sample in
             OtherMenuBarItem(
-                id: "sample-\(index)", pid: 0, title: sample.title, detail: sample.detail,
+                id: "sample-\(index)", pid: 0,
+                label: MenuBarItemLabel(title: sample.title, description: sample.description, appName: sample.app),
                 icon: NSImage(systemSymbolName: sample.symbol, accessibilityDescription: nil),
                 frame: CGRect(x: CGFloat(-100 - 30 * index), y: 0, width: 24, height: 24),
                 section: sample.section

@@ -6,9 +6,11 @@ import Testing
 import CutterCore
 
 /// Made-up menu bar items. No test reads a menu bar: what the list shows is put in by hand.
-private func item(_ id: String, title: String? = nil, detail: String? = nil, section: OtherMenuBarItem.Section = .hidden) -> OtherMenuBarItem {
+private func item(
+    _ id: String, title: String? = nil, detail: String? = nil, badge: String? = nil, section: OtherMenuBarItem.Section = .hidden
+) -> OtherMenuBarItem {
     OtherMenuBarItem(
-        id: id, pid: 100, title: title ?? "Sample \(id)", detail: detail, icon: nil,
+        id: id, pid: 100, title: title ?? "Sample \(id)", detail: detail, badge: badge, icon: nil,
         frame: CGRect(x: -100, y: 0, width: 24, height: 22), section: section
     )
 }
@@ -1609,6 +1611,20 @@ private extension NSView {
         #expect(height(model(rows(14))) > MenuBarDropdownView.maximumHeight)
     }
 
+    /// A count or a dot at the end of a row leaves the row as high as it was, on one
+    /// line or two: the list is measured with the rows it is drawn with.
+    @Test func aBadgeDoesNotMakeARowHigher() {
+        let plain = height(model([item("a"), item("b"), item("c", detail: "Sample Notes")]))
+        let counted = height(model([item("a", badge: "3"), item("b", badge: "●"), item("c", detail: "Sample Notes", badge: "999+")]))
+        #expect(counted == plain)
+        // And the made-up items of the drawing, some with badges, are as high as
+        // the same rows without.
+        let samples = CommandLineTool.sampleExtras()
+        let bare = samples.map { item($0.id, title: $0.title, detail: $0.detail) }
+        #expect(samples.contains { $0.badge != nil })
+        #expect(height(model(samples)) == height(model(bare)))
+    }
+
     /// The button says one thing or the other, and the list is as high either way.
     @Test func theButtonsWordsDoNotChangeTheHeight() {
         let hidden = model(rows(3))
@@ -1665,8 +1681,11 @@ private extension NSView {
     }
 
     @Test func theStatesThatAreDrawn() {
-        #expect(CommandLineTool.menuBarListModel(state: "list").items.count == 5)
-        #expect(CommandLineTool.menuBarListModel(state: nil).items.count == 5)
+        #expect(CommandLineTool.menuBarListModel(state: "list").items.count == 6)
+        #expect(CommandLineTool.menuBarListModel(state: nil).items.count == 6)
+        // The chosen row is one with a count, so that the drawing shows a count on a chosen row.
+        let list = CommandLineTool.menuBarListModel(state: "list")
+        #expect(list.selection.map { list.items[$0].badge } == "3")
         #expect(CommandLineTool.menuBarListModel(state: "many").items.count == 16)
         #expect(CommandLineTool.menuBarListModel(state: "empty").state == .loaded)
         #expect(CommandLineTool.menuBarListModel(state: "empty").items.isEmpty)
@@ -1677,7 +1696,7 @@ private extension NSView {
     /// The made-up items are no app's: every name says it is a sample.
     @Test func theSampleItemsAreMadeUp() {
         let samples = CommandLineTool.sampleExtras()
-        #expect(samples.count == 5)
+        #expect(samples.count == 6)
         #expect(samples.allSatisfy { $0.pid == 0 && $0.element == nil })
         #expect(samples.allSatisfy { ($0.detail ?? $0.title).hasPrefix("Sample ") })
 
@@ -1688,6 +1707,89 @@ private extension NSView {
         #expect(Set(many.map { "\($0.title) \($0.detail ?? "")" }).count == 16)
         #expect(many.allSatisfy { $0.pid == 0 && $0.element == nil })
         #expect(many.allSatisfy { ($0.detail ?? $0.title).hasPrefix("Sample ") })
+    }
+
+    /// The made-up items say of themselves what items in a menu bar say, and are
+    /// labelled the way real ones are: a count with a space before it becomes a
+    /// badge on a row called by the app's name, a lone dot likewise, and a count
+    /// beside a description keeps the description.
+    @Test func theSampleItemsShowEveryKindOfRow() throws {
+        let samples = CommandLineTool.sampleExtras()
+        let mail = try #require(samples.first { $0.title == "Sample Mail" })
+        #expect(mail.detail == nil)
+        #expect(mail.badge == "3")
+        let radio = try #require(samples.first { $0.title == "Sample Radio" })
+        #expect(radio.detail == nil)
+        #expect(radio.badge == "●")
+        let chat = try #require(samples.first { $0.detail == "Sample Chat" })
+        #expect(chat.title == "Inbox")
+        #expect(chat.badge == "99+")
+        let notes = try #require(samples.first { $0.detail == "Sample Notes" })
+        #expect(notes.title == "Sync status")
+        #expect(notes.badge == nil)
+        #expect(samples.filter { $0.badge == nil && $0.detail == nil }.count == 2)
+
+        // Nothing in any row begins or ends with a space.
+        for text in samples.flatMap({ [$0.title, $0.detail, $0.badge].compactMap { $0 } }) {
+            #expect(text == text.trimmingCharacters(in: .whitespacesAndNewlines))
+            #expect(!text.isEmpty)
+        }
+        // More than fit keep their badges.
+        #expect(CommandLineTool.sampleExtras(count: 16).filter { $0.badge != nil }.count == 7)
+    }
+
+    /// One row drawn off-screen, with and without a count. The count is at the end
+    /// of the row and nowhere else: the icon and the name are drawn the same, in the
+    /// same place, and the row is the same size.
+    @Test(arguments: ["3", "99+", "●"])
+    func aBadgeIsDrawnAtTheEndOfTheRowAndMovesNothing(_ badge: String) throws {
+        let plain = try drawn(MenuBarDropdownRow(item: item("mail", title: "Sample Mail"), isSelected: false))
+        let counted = try drawn(MenuBarDropdownRow(item: item("mail", title: "Sample Mail", badge: badge), isSelected: false))
+        #expect(counted.pixelsWide == plain.pixelsWide)
+        #expect(counted.pixelsHigh == plain.pixelsHigh)
+
+        let wide = plain.pixelsWide
+        func differs(in columns: Range<Int>) -> Bool {
+            for x in columns {
+                for y in 0..<plain.pixelsHigh where plain.colorAt(x: x, y: y) != counted.colorAt(x: x, y: y) {
+                    return true
+                }
+            }
+            return false
+        }
+        // The first three quarters, with the icon and the name: the same.
+        #expect(!differs(in: 0..<(wide * 3 / 4)))
+        // The last fifth has the badge.
+        #expect(differs(in: (wide * 4 / 5)..<wide))
+    }
+
+    /// A chosen row draws its count too, in other colours than a row that is not.
+    @Test func aChosenRowDrawsItsCountToo() throws {
+        let plain = try drawn(MenuBarDropdownRow(item: item("mail", title: "Sample Mail"), isSelected: true))
+        let counted = try drawn(MenuBarDropdownRow(item: item("mail", title: "Sample Mail", badge: "3"), isSelected: true))
+        var different = 0
+        for x in (plain.pixelsWide * 4 / 5)..<plain.pixelsWide {
+            for y in 0..<plain.pixelsHigh where plain.colorAt(x: x, y: y) != counted.colorAt(x: x, y: y) {
+                different += 1
+            }
+        }
+        #expect(different > 20)
+    }
+
+    /// Draws a row off-screen, in a window that is never shown, on a plain background.
+    private func drawn(_ row: MenuBarDropdownRow) throws -> NSBitmapImageRep {
+        _ = NSApplication.shared
+        let size = CGSize(width: 284, height: 30)
+        let view = NSHostingView(rootView: row
+            .frame(width: size.width, height: size.height)
+            .background(Color(nsColor: .windowBackgroundColor))
+            .withoutAnimations())
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = view
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return bitmap
     }
 
     @Test func theWordsOfTheListAreInSentenceCase() {

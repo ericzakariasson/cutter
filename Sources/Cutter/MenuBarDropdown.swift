@@ -268,8 +268,9 @@ struct MenuBarDropdownView: View {
     }
 }
 
-/// One hidden icon: its app's icon, what it is called, and whose it is.
-private struct MenuBarDropdownRow: View {
+/// One hidden icon: its app's icon, what it is called, whose it is, and at the end
+/// of the row the count or the dot it shows in the menu bar, where it shows one.
+struct MenuBarDropdownRow: View {
     let item: OtherMenuBarItem
     let isSelected: Bool
 
@@ -299,6 +300,9 @@ private struct MenuBarDropdownRow: View {
                 }
             }
             Spacer(minLength: 0)
+            if let badge = item.badge {
+                MenuBarDropdownBadge(text: badge, isSelected: isSelected)
+            }
         }
         .foregroundStyle(isSelected ? Color(nsColor: .alternateSelectedControlTextColor) : Color.primary)
         .padding(.horizontal, 8)
@@ -311,7 +315,7 @@ private struct MenuBarDropdownRow: View {
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(detail.map { "\(item.title), \($0)" } ?? item.title)
+        .accessibilityLabel(MenuBarItemLabel(title: item.title, detail: detail, badge: item.badge).spoken)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : [.isButton])
     }
 
@@ -319,6 +323,40 @@ private struct MenuBarDropdownRow: View {
     private var detail: String? {
         let place = item.section == .behindHousing ? "Behind the camera housing" : nil
         return [item.detail, place].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
+    }
+}
+
+/// The count an item shows in the menu bar, in a small capsule at the end of its row;
+/// or, for an item that shows a lone dot, a dot. Lower than the row's one line of
+/// text, so a row is as high with it as without.
+struct MenuBarDropdownBadge: View {
+    let text: String
+    let isSelected: Bool
+
+    /// How high the capsule is, and how wide at least: a single digit sits in a circle.
+    static let height: CGFloat = 16
+
+    var body: some View {
+        if MenuBarItemLabel.isDot(text) {
+            Circle()
+                .fill(isSelected ? Color(nsColor: .alternateSelectedControlTextColor).opacity(0.9) : Color.secondary)
+                .frame(width: 7, height: 7)
+                .padding(.horizontal, 4)
+                .accessibilityHidden(true)
+        } else {
+            Text(text)
+                .font(.footnote.weight(.medium))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(isSelected ? Color(nsColor: .alternateSelectedControlTextColor) : Color.secondary)
+                .padding(.horizontal, 5)
+                .frame(minWidth: Self.height, minHeight: Self.height, maxHeight: Self.height)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(isSelected ? Color(nsColor: .alternateSelectedControlTextColor).opacity(0.22) : Color.primary.opacity(0.1))
+                )
+        }
     }
 }
 

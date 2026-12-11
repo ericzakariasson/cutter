@@ -12,16 +12,36 @@ struct OtherMenuBarItem: Identifiable {
 
     let id: String
     let pid: pid_t
-    /// What the row says: the item's own title where it has one, else its app's name.
+    /// What the row says: what the item calls itself where it does, else its app's
+    /// name. See `MenuBarItemLabel`.
     let title: String
     /// The app's name, where the title says something else.
     let detail: String?
+    /// A count or a lone dot the item shows in the menu bar, for the end of the row.
+    var badge: String?
     let icon: NSImage?
     /// Where the item is along the menu bar, in the same x as Cutter's own items.
     let frame: CGRect
     var section = Section.hidden
     /// The item itself, to press. Nil in tests and drawings.
     var element: AXUIElement?
+
+    var label: MenuBarItemLabel {
+        MenuBarItemLabel(title: title, detail: detail, badge: badge)
+    }
+}
+
+extension OtherMenuBarItem {
+    /// An item labelled from what it says of itself and what its app is called.
+    init(
+        id: String, pid: pid_t, label: MenuBarItemLabel, icon: NSImage?, frame: CGRect,
+        section: Section = .hidden, element: AXUIElement? = nil
+    ) {
+        self.init(
+            id: id, pid: pid, title: label.title, detail: label.detail, badge: label.badge,
+            icon: icon, frame: frame, section: section, element: element
+        )
+    }
 }
 
 /// What one look at the menu bar through Accessibility found.
@@ -106,18 +126,13 @@ enum MenuBarExtrasScanner {
             guard let frame = frame(of: element, top: top) else {
                 return nil
             }
-            let own = [kAXTitleAttribute as String, kAXDescriptionAttribute as String]
-                .compactMap { value(element, $0) as? String }
-                .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            let title = own ?? app.name
+            let label = MenuBarItemLabel(
+                title: value(element, kAXTitleAttribute as String) as? String,
+                description: value(element, kAXDescriptionAttribute as String) as? String,
+                appName: app.name
+            )
             return OtherMenuBarItem(
-                id: "\(app.pid)-\(index)",
-                pid: app.pid,
-                title: title.isEmpty ? "Menu bar item" : title,
-                detail: own != nil && own != app.name && !app.name.isEmpty ? app.name : nil,
-                icon: app.icon,
-                frame: frame,
-                element: element
+                id: "\(app.pid)-\(index)", pid: app.pid, label: label, icon: app.icon, frame: frame, element: element
             )
         }
     }
