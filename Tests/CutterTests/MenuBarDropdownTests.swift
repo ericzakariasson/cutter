@@ -13,6 +13,16 @@ private func item(_ id: String, title: String? = nil, detail: String? = nil, sec
     )
 }
 
+/// A made-up height for what a list holds: so much for each state, and so much a row.
+/// The tests of the panel use it, so that they do not depend on a font.
+private func madeUpHeight(_ model: MenuBarDropdownModel) -> CGFloat {
+    switch model.state {
+    case .loading: return 90
+    case .needsAccess: return 150
+    case .loaded: return model.items.isEmpty ? 120 : 60 + 40 * CGFloat(model.items.count)
+    }
+}
+
 /// What the list's model did, recorded.
 private final class Desk {
     var isAllowed = true
@@ -22,6 +32,8 @@ private final class Desk {
     var answersAtOnce = true
     var isShown = false
     var events: [String] = []
+    /// How many times the model said the icons had been read.
+    var listed = 0
     var log: [String] = []
 
     func model() -> MenuBarDropdownModel {
@@ -41,6 +53,7 @@ private final class Desk {
         environment.toggleInMenuBar = { [unowned self] in events.append("toggle") }
         environment.close = { [unowned self] in events.append("close") }
         environment.closeAtOnce = { [unowned self] in events.append("close at once") }
+        environment.listed = { [unowned self] in listed += 1 }
         environment.log = { [unowned self] in log.append($0) }
         return MenuBarDropdownModel(environment: environment)
     }
@@ -126,6 +139,39 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
     }
 
     /// An answer that comes after the list was closed, or opened again, is dropped.
+    /// The model says when the icons have been read, which is when the list's height
+    /// changes: once for each answer it takes, and not for one it drops.
+    @Test func theModelSaysWhenTheIconsHaveBeenRead() {
+        let desk = Desk()
+        desk.found = [item("a")]
+        desk.answersAtOnce = false
+        let model = desk.model()
+        model.reload()
+        #expect(desk.listed == 0)
+        desk.scans[0](MenuBarScan(items: desk.found))
+        #expect(desk.listed == 1)
+
+        // Asked again before the answer: the first answer is dropped, unannounced.
+        model.reload()
+        model.reload()
+        desk.scans[1](MenuBarScan(items: desk.found))
+        #expect(desk.listed == 1)
+        desk.scans[2](MenuBarScan(items: desk.found))
+        #expect(desk.listed == 2)
+
+        // Closed before the answer: dropped as well.
+        model.reload()
+        model.forget()
+        desk.scans[3](MenuBarScan(items: desk.found))
+        #expect(desk.listed == 2)
+
+        // Without access nothing is read, and nothing is announced.
+        desk.isAllowed = false
+        model.reload()
+        #expect(desk.listed == 2)
+        #expect(desk.scans.count == 4)
+    }
+
     @Test func aLateAnswerIsDropped() {
         let desk = Desk()
         desk.answersAtOnce = false
@@ -285,6 +331,7 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
         controller.anchorFrame = { CGRect(x: 1200, y: 967, width: 36, height: 33) }
         controller.pointer = { CGPoint(x: 1218, y: 980) }
         controller.reduceMotion = { false }
+        controller.naturalHeight = madeUpHeight
         frames.drive(controller)
         return controller
     }
@@ -465,19 +512,23 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
         #expect(!controller.isOpen)
     }
 
-    /// The panel has the size of the list plus the clear margin around the sheet.
-    /// The system is told not to animate it, as with Cutter's other panels: the
-    /// list's coming and going is Cutter's own, and the only one.
+    /// The panel has the size of the list, as high as what is in it, plus the clear
+    /// margin around the sheet. The system is told not to animate it, as with
+    /// Cutter's other panels: the list's coming and going is Cutter's own, and the
+    /// only one.
     @Test func thePanelIsCompactAndTheSystemDoesNotAnimateIt() {
         let panel = controller(Desk()).makePanel()
         #expect(panel.animationBehavior == .none)
         // Clear until it is asked for.
         #expect(panel.alphaValue == 0)
+        // Nothing has been read yet: it is as high as the words that say so.
         #expect(panel.frame.size == CGSize(
-            width: MenuBarDropdownView.size.width + 2 * ScreenshotPanelSurface.margin,
-            height: MenuBarDropdownView.size.height + 2 * ScreenshotPanelSurface.margin
+            width: MenuBarDropdownView.width + 2 * ScreenshotPanelSurface.margin,
+            height: 90 + 2 * ScreenshotPanelSurface.margin
         ))
-        #expect(MenuBarDropdownView.size.width <= 320)
+        #expect(MenuBarDropdownView.width <= 320)
+        #expect(MenuBarDropdownView.maximumHeight >= 380)
+        #expect(MenuBarDropdownView.maximumHeight <= 420)
         #expect(panel.styleMask.contains(.nonactivatingPanel))
     }
 }
@@ -516,6 +567,7 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
             controller.anchorFrame = { [unowned self] in icon }
             controller.pointer = { [unowned self] in CGPoint(x: icon.midX, y: icon.midY) }
             controller.reduceMotion = { [unowned self] in reduceMotion }
+            controller.naturalHeight = madeUpHeight
             frames.drive(controller)
             let forget = controller.onClose
             controller.onClose = { [unowned self] reason in
@@ -576,7 +628,7 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
     @Test func itGrowsFromUnderTheIcon() {
         let stage = Stage(screens: screens)
         stage.controller.toggle()
-        #expect(stage.controller.anchorX == MenuBarDropdownView.size.width / 2)
+        #expect(stage.controller.anchorX == MenuBarDropdownView.width / 2)
     }
 
     /// Near the edge of the display the sheet is kept on it, and the list grows from
@@ -926,8 +978,8 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
         #expect(CATransform3DIsIdentity(layer.transform))
         // The window is no larger or smaller for any of it.
         #expect(panel.frame.size == CGSize(
-            width: MenuBarDropdownView.size.width + 2 * ScreenshotPanelSurface.margin,
-            height: MenuBarDropdownView.size.height + 2 * ScreenshotPanelSurface.margin
+            width: MenuBarDropdownView.width + 2 * ScreenshotPanelSurface.margin,
+            height: 90 + 2 * ScreenshotPanelSurface.margin
         ))
     }
 
@@ -982,7 +1034,7 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
         let layer = try #require(sheet.layer)
         let host = try #require(surface.layer)
         let margin = ScreenshotPanelSurface.margin
-        let size = MenuBarDropdownView.size
+        let size = CGSize(width: MenuBarDropdownView.width, height: 90)
         #expect(sheet.frame == CGRect(x: margin, y: margin, width: size.width, height: size.height))
 
         // Where the sheet's top and bottom edges are on the surface, which counts upwards.
@@ -1005,10 +1057,591 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
     }
 }
 
+/// A made-up display with a camera housing and a menu bar whose lower edge is at 967.
+private let notchedDisplay = MenuBarScreen(
+    frame: CGRect(x: 0, y: 0, width: 1600, height: 1000),
+    visibleFrame: CGRect(x: 0, y: 0, width: 1600, height: 967),
+    safeAreaTop: 32,
+    topLeftArea: CGRect(x: 0, y: 968, width: 700, height: 32),
+    topRightArea: CGRect(x: 900, y: 968, width: 700, height: 32)
+)
+/// A made-up low display with a 30 pt menu bar and a Dock 60 pt high along its lower edge.
+private let lowDisplay = MenuBarScreen(
+    frame: CGRect(x: 0, y: 0, width: 1200, height: 400),
+    visibleFrame: CGRect(x: 0, y: 60, width: 1200, height: 310)
+)
+
+/// How high the list is. The heights of what is in it are made up here, so many
+/// points a state and a row; time is moved by hand, and no panel is on screen.
+@MainActor
+@Suite struct MenuBarDropdownHeightTests {
+    private typealias Motion = MenuBarDropdownMotion
+
+    @MainActor
+    private final class Stage {
+        let desk = Desk()
+        let frames = Frames()
+        let controller: MenuBarDropdownController
+        var closings: [KeyboardPanelController.CloseReason] = []
+        var icon = CGRect(x: 1200, y: 967, width: 36, height: 33)
+
+        init(items: Int = 3, screens: [MenuBarScreen] = [notchedDisplay]) {
+            desk.found = (0..<items).map { item("item-\($0)") }
+            controller = MenuBarDropdownController(model: desk.model())
+            controller.listensToTheSystem = false
+            controller.putsThePanelOnScreen = false
+            controller.screens = { screens }
+            controller.anchorFrame = { [unowned self] in icon }
+            controller.pointer = { [unowned self] in CGPoint(x: icon.midX, y: icon.midY) }
+            controller.reduceMotion = { false }
+            controller.naturalHeight = madeUpHeight
+            frames.drive(controller)
+            let forget = controller.onClose
+            controller.onClose = { [unowned self] reason in
+                closings.append(reason)
+                forget?(reason)
+            }
+        }
+
+        /// Where the sheet's top and bottom edges are on the display.
+        var bottom: CGFloat { controller.restingOrigin.y + ScreenshotPanelSurface.margin }
+        var top: CGFloat { bottom + controller.sheetHeight }
+        var left: CGFloat { controller.restingOrigin.x + ScreenshotPanelSurface.margin }
+
+        /// The icons have been read, at last.
+        func answer() {
+            desk.scans.removeFirst()(MenuBarScan(items: desk.found))
+        }
+    }
+
+    // MARK: - As high as what is in it
+
+    /// One row, a few, several: the sheet is as high as they are, and hangs 4 pt
+    /// under the menu bar, whose lower edge is at 967.
+    @Test(arguments: [1, 3, 8])
+    func theListIsAsHighAsItsRows(_ count: Int) {
+        let stage = Stage(items: count)
+        stage.controller.toggle()
+        #expect(stage.controller.sheetHeight == 60 + 40 * CGFloat(count))
+        #expect(stage.top == 963)
+        #expect(stage.bottom == 963 - stage.controller.sheetHeight)
+        #expect(stage.left + MenuBarDropdownView.width / 2 == stage.icon.midX)
+    }
+
+    /// More rows than there is room for: the sheet stops at the most it may be, and
+    /// the rows scroll. Nine rows are exactly the most here, and are not cut.
+    @Test(arguments: [9, 10, 20, 60])
+    func aLongListStopsAtTheMost(_ count: Int) {
+        let stage = Stage(items: count)
+        stage.controller.toggle()
+        #expect(stage.controller.sheetHeight == MenuBarDropdownView.maximumHeight)
+        #expect(stage.top == 963)
+        #expect(stage.bottom == 963 - MenuBarDropdownView.maximumHeight)
+    }
+
+    /// With nothing hidden the sheet is as high as the words that say so.
+    @Test func withNothingHiddenItIsAsHighAsItsWords() {
+        let stage = Stage(items: 0)
+        stage.controller.toggle()
+        #expect(stage.controller.model.state == .loaded)
+        #expect(stage.controller.sheetHeight == 120)
+        #expect(stage.top == 963)
+    }
+
+    /// Without Accessibility access there is nothing to wait for: the sheet is as
+    /// high as what it says about that, and comes in at once.
+    @Test func withoutAccessItIsAsHighAsWhatItSays() {
+        let stage = Stage()
+        stage.desk.isAllowed = false
+        stage.controller.toggle()
+        #expect(stage.controller.model.state == .needsAccess)
+        #expect(stage.controller.sheetHeight == 150)
+        #expect(stage.top == 963)
+        #expect(!stage.controller.isWaitingForTheIcons)
+        #expect(stage.frames.runningCount == 1)
+    }
+
+    /// On a low display the sheet ends 8 pt short of the Dock, though the most would
+    /// let it be higher, and still hangs 4 pt under the bar.
+    @Test func onALowDisplayTheListEndsShortOfItsLowerEdge() {
+        let stage = Stage(items: 20, screens: [lowDisplay])
+        stage.icon = CGRect(x: 800, y: 370, width: 36, height: 30)
+        stage.controller.toggle()
+        #expect(stage.controller.sheetHeight == 298)
+        #expect(stage.top == 366)
+        #expect(stage.bottom == 68)
+
+        // A short list on the same display is as high as its rows.
+        stage.controller.closeAtOnce(.command)
+        stage.desk.found = [item("only")]
+        stage.controller.toggle()
+        #expect(stage.controller.sheetHeight == 100)
+        #expect(stage.top == 366)
+    }
+
+    /// Each time it opens it is fitted to what is hidden then.
+    @Test func eachOpeningIsFittedAfresh() {
+        let stage = Stage(items: 3)
+        stage.controller.toggle()
+        #expect(stage.controller.sheetHeight == 180)
+        stage.frames.pass(0.4)
+        stage.controller.closeAtOnce(.command)
+
+        stage.desk.found = [item("only")]
+        stage.controller.toggle()
+        #expect(stage.controller.sheetHeight == 100)
+        #expect(stage.top == 963)
+        stage.frames.pass(0.4)
+        stage.controller.closeAtOnce(.command)
+
+        stage.desk.found = []
+        stage.controller.toggle()
+        #expect(stage.controller.sheetHeight == 120)
+        #expect(stage.top == 963)
+    }
+
+    // MARK: - While the icons are read
+
+    /// Reading the icons takes a moment. The list is open for it, with the keyboard,
+    /// and clear; when the answer is there it comes in, from the start, at the
+    /// height it will have. It is never seen at any other.
+    @Test func itWaitsClearForTheIconsAndComesInAtItsHeight() {
+        let stage = Stage(items: 3)
+        stage.desk.answersAtOnce = false
+        let controller = stage.controller
+
+        controller.toggle()
+        #expect(controller.isOpen)
+        #expect(controller.phase == .entering)
+        #expect(controller.isWaitingForTheIcons)
+        #expect(controller.pose.opacity == 0)
+        #expect(!stage.frames.isRunning)
+        #expect(controller.sheetHeight == 90)
+
+        stage.frames.pass(0.03)
+        #expect(controller.isWaitingForTheIcons)
+        #expect(controller.pose.opacity == 0)
+
+        stage.answer()
+        #expect(!controller.isWaitingForTheIcons)
+        #expect(controller.sheetHeight == 180)
+        #expect(stage.top == 963)
+        #expect(controller.phase == .entering)
+        #expect(controller.pose == Motion.enterStart(reduceMotion: false))
+        #expect(stage.frames.runningCount == 1)
+
+        stage.frames.pass(0.06)
+        #expect(controller.pose.opacity > 0.5)
+        #expect(controller.sheetHeight == 180)
+
+        // The moment it would have waited at most passes while it comes in: nothing
+        // starts over.
+        stage.frames.pass(0.04)
+        #expect(stage.frames.runningCount == 1)
+        #expect(stage.frames.all.count == 1)
+
+        stage.frames.pass(0.4)
+        #expect(controller.phase == .shown)
+        #expect(controller.pose == Motion.shown)
+        #expect(controller.sheetHeight == 180)
+        #expect(stage.closings.isEmpty)
+    }
+
+    /// The keys are the list's while it waits, and the first row is chosen once
+    /// there is one.
+    @Test func theKeysAreTakenWhileItWaits() {
+        let stage = Stage(items: 2)
+        stage.desk.answersAtOnce = false
+        stage.controller.toggle()
+        #expect(stage.controller.handleKey(keyDown(KeyCode.downArrow)))
+        #expect(stage.controller.model.selection == nil)
+        stage.answer()
+        #expect(stage.controller.model.selection == 0)
+        #expect(stage.controller.handleKey(keyDown(KeyCode.downArrow)))
+        #expect(stage.controller.model.selection == 1)
+    }
+
+    /// When the reading takes longer than the moment, the list comes in saying that
+    /// it is looking. The answer then changes its height where it hangs: the top
+    /// edge stays, the bottom moves, and the coming in goes on from where it was.
+    @Test func whenTheReadingTakesLongItComesInAndGrowsWhereItHangs() {
+        let stage = Stage(items: 3)
+        stage.desk.answersAtOnce = false
+        let controller = stage.controller
+
+        controller.toggle()
+        stage.frames.pass(MenuBarDropdownController.patience + 0.01)
+        #expect(!controller.isWaitingForTheIcons)
+        #expect(controller.phase == .entering)
+        #expect(stage.frames.runningCount == 1)
+        #expect(controller.sheetHeight == 90)
+        #expect(stage.top == 963)
+        #expect(stage.bottom == 873)
+
+        stage.frames.pass(0.05)
+        let before = controller.pose
+        #expect(before.opacity > 0)
+        #expect(before.scale < 1)
+        let left = stage.left
+        let anchorX = controller.anchorX
+
+        stage.answer()
+        #expect(controller.sheetHeight == 180)
+        // Grown downwards: the same top edge, a lower bottom edge, the same place
+        // from side to side, the same point to grow from.
+        #expect(stage.top == 963)
+        #expect(stage.bottom == 783)
+        #expect(stage.left == left)
+        #expect(controller.anchorX == anchorX)
+        // The motion is the one that was under way, where it was.
+        #expect(controller.pose == before)
+        #expect(controller.phase == .entering)
+        #expect(stage.frames.runningCount == 1)
+        #expect(stage.frames.all.count == 1)
+
+        stage.frames.pass(0.4)
+        #expect(controller.phase == .shown)
+        #expect(controller.pose == Motion.shown)
+        #expect(controller.sheetHeight == 180)
+        #expect(stage.top == 963)
+    }
+
+    /// An answer that comes when the list has settled changes its height and nothing
+    /// else: it does not come in again.
+    @Test func anAnswerAfterItHasSettledOnlyChangesTheHeight() {
+        let stage = Stage(items: 20)
+        stage.desk.answersAtOnce = false
+        let controller = stage.controller
+        controller.toggle()
+        stage.frames.pass(1)
+        #expect(controller.phase == .shown)
+        #expect(controller.sheetHeight == 90)
+
+        stage.answer()
+        #expect(controller.sheetHeight == MenuBarDropdownView.maximumHeight)
+        #expect(stage.top == 963)
+        #expect(controller.phase == .shown)
+        #expect(controller.pose == Motion.shown)
+        #expect(!stage.frames.isRunning)
+        #expect(stage.frames.all.count == 1)
+    }
+
+    /// The list can shrink as well: nothing was hidden after all.
+    @Test func itShrinksUpwardsToTheMenuBarToo() {
+        let stage = Stage(items: 0)
+        stage.desk.isAllowed = true
+        stage.desk.answersAtOnce = false
+        stage.controller.naturalHeight = { $0.state == .loading ? 200 : madeUpHeight($0) }
+        stage.controller.toggle()
+        stage.frames.pass(1)
+        #expect(stage.controller.sheetHeight == 200)
+        #expect(stage.bottom == 763)
+
+        stage.answer()
+        #expect(stage.controller.sheetHeight == 120)
+        #expect(stage.top == 963)
+        #expect(stage.bottom == 843)
+    }
+
+    /// Near the edge of the display the sheet is kept on it and grows from under the
+    /// icon, off its middle. A change of height leaves both as they were.
+    @Test func nearAnEdgeAChangeOfHeightLeavesItWhereItIs() {
+        let stage = Stage(items: 4)
+        stage.icon = CGRect(x: 1540, y: 967, width: 36, height: 33)
+        stage.desk.answersAtOnce = false
+        stage.controller.toggle()
+        stage.frames.pass(0.2)
+        #expect(stage.left + MenuBarDropdownView.width == 1592)
+        #expect(stage.controller.anchorX == 266)
+
+        stage.answer()
+        #expect(stage.controller.sheetHeight == 220)
+        #expect(stage.left + MenuBarDropdownView.width == 1592)
+        #expect(stage.controller.anchorX == 266)
+        #expect(stage.top == 963)
+    }
+
+    // MARK: - Closing while the icons are read
+
+    /// Closed while it is still clear and waiting: there is nothing to go away, so
+    /// it is closed at once. The moment it would have waited passes, and the answer
+    /// comes, and neither shows it.
+    @Test func closedWhileItWaitsItIsGoneAtOnce() {
+        let stage = Stage(items: 3)
+        stage.desk.answersAtOnce = false
+        let controller = stage.controller
+
+        controller.toggle()
+        #expect(controller.isWaitingForTheIcons)
+        controller.toggle()
+        #expect(controller.phase == .hidden)
+        #expect(!controller.isOpen)
+        #expect(!controller.isWaitingForTheIcons)
+        #expect(stage.closings == [.toggledOff])
+
+        stage.frames.pass(1)
+        stage.answer()
+        stage.frames.pass(1)
+        #expect(controller.phase == .hidden)
+        #expect(!controller.isOpen)
+        #expect(stage.frames.all.isEmpty)
+        #expect(stage.closings == [.toggledOff])
+        // Asked for again, it opens as ever.
+        stage.desk.answersAtOnce = true
+        controller.toggle()
+        #expect(controller.isOpen)
+        #expect(controller.sheetHeight == 180)
+    }
+
+    /// Escape while it waits closes it at once too.
+    @Test func escapeWhileItWaitsClosesIt() {
+        let stage = Stage(items: 3)
+        stage.desk.answersAtOnce = false
+        stage.controller.toggle()
+        #expect(stage.controller.handleKey(keyDown(KeyCode.escape)))
+        #expect(!stage.controller.isOpen)
+        #expect(stage.closings == [.command])
+    }
+
+    /// An answer that comes while the list is going away changes its height and
+    /// does not bring it back: it goes on going, and closes.
+    @Test func anAnswerWhileItGoesDoesNotBringItBack() {
+        let stage = Stage(items: 3)
+        stage.desk.answersAtOnce = false
+        let controller = stage.controller
+        controller.toggle()
+        stage.frames.pass(1)
+        controller.close(.command)
+        stage.frames.pass(0.05)
+        let halfGone = controller.pose
+        #expect(controller.phase == .leaving)
+
+        stage.answer()
+        #expect(controller.sheetHeight == 180)
+        #expect(stage.top == 963)
+        #expect(controller.phase == .leaving)
+        #expect(controller.pose == halfGone)
+        #expect(stage.frames.runningCount == 1)
+
+        stage.frames.pass(0.2)
+        #expect(controller.phase == .hidden)
+        #expect(stage.closings == [.command])
+    }
+
+    /// An answer for a list that has closed is dropped: nothing is fitted to it.
+    @Test func anAnswerAfterItHasClosedDoesNothing() {
+        let stage = Stage(items: 3)
+        stage.desk.answersAtOnce = false
+        stage.controller.toggle()
+        stage.frames.pass(1)
+        stage.controller.closeAtOnce(.command)
+        stage.answer()
+        #expect(stage.controller.sheetHeight == 90)
+        #expect(!stage.controller.isOpen)
+        #expect(stage.controller.model.items.isEmpty)
+    }
+
+    // MARK: - The panel's window
+
+    /// A panel made and never shown. Its window takes the size of the sheet plus the
+    /// clear margin all round, with the sheet's top edge where it is told, and the
+    /// sheet and the list in it fill it, at every height.
+    @Test func theWindowKeepsItsTopEdgeWhenTheSheetChangesHeight() throws {
+        let stage = Stage()
+        let panel = stage.controller.makePanel()
+        let surface = try #require(panel.contentView as? ScreenshotPanelSurface)
+        let margin = ScreenshotPanelSurface.margin
+        let width = MenuBarDropdownView.width
+        // The sheet's top edge is to be at 800, its left edge at 500.
+        for height in [90, 228, 420, 120] as [CGFloat] {
+            let resting = CGPoint(x: 500 - margin, y: 800 - height - margin)
+            MenuBarDropdownController.size(panel, forSheetOfHeight: height, restingAt: resting, lift: 0)
+            #expect(panel.frame == CGRect(x: 500 - margin, y: 800 - height - margin, width: width + 2 * margin, height: height + 2 * margin))
+            #expect(panel.frame.maxY == 800 + margin)
+            // The margin is kept all round, and the list fills the sheet.
+            #expect(surface.frame.size == panel.frame.size)
+            #expect(surface.sheet.frame == CGRect(x: margin, y: margin, width: width, height: height))
+            let hosting = try #require(surface.sheet.subviews.compactMap { $0.firstDescendant(NSHostingView<MenuBarDropdownView>.self) }.first)
+            #expect(hosting.frame.size == CGSize(width: width, height: height))
+        }
+    }
+
+    /// On its way in the window is a little above its resting place. A change of
+    /// height then keeps it that much above.
+    @Test func aChangeOfHeightOnTheWayInKeepsTheLift() {
+        let stage = Stage()
+        let panel = stage.controller.makePanel()
+        let margin = ScreenshotPanelSurface.margin
+        MenuBarDropdownController.size(panel, forSheetOfHeight: 228, restingAt: CGPoint(x: 464, y: 536), lift: 6)
+        #expect(panel.frame.origin == CGPoint(x: 464, y: 542))
+        #expect(panel.frame.maxY == 800 + margin + 6)
+    }
+
+    /// The sheet is sized about its top edge at whatever height it has: after a
+    /// change of height the top edge is still the one that stays.
+    @Test func afterAChangeOfHeightTheSheetIsStillSizedAboutItsTopEdge() throws {
+        let stage = Stage()
+        let panel = stage.controller.makePanel()
+        let surface = try #require(panel.contentView as? ScreenshotPanelSurface)
+        surface.wantsLayer = true
+        let layer = try #require(surface.sheet.layer)
+        let host = try #require(surface.layer)
+        let margin = ScreenshotPanelSurface.margin
+
+        for height in [90, 300] as [CGFloat] {
+            let resting = CGPoint(x: 464, y: 800 - height - margin)
+            MenuBarDropdownController.draw(Motion.shown, on: panel, restingAt: resting, anchorX: 150)
+            MenuBarDropdownController.size(panel, forSheetOfHeight: height, restingAt: resting, lift: 0)
+            let sheet = surface.sheet
+            #expect(sheet.bounds.height == height)
+            let top = sheet.isFlipped ? CGFloat(0) : height
+            let bottom = sheet.isFlipped ? height : CGFloat(0)
+            let topAtRest = layer.convert(CGPoint(x: 150, y: top), to: host)
+            let bottomAtRest = layer.convert(CGPoint(x: 150, y: bottom), to: host)
+
+            MenuBarDropdownController.draw(Motion.Pose(opacity: 1, scale: 0.5, lift: 0), on: panel, restingAt: resting, anchorX: 150)
+            let topSmall = layer.convert(CGPoint(x: 150, y: top), to: host)
+            let bottomSmall = layer.convert(CGPoint(x: 150, y: bottom), to: host)
+            #expect(abs(topSmall.y - topAtRest.y) < 0.001)
+            #expect(abs(bottomSmall.y - (topAtRest.y + bottomAtRest.y) / 2) < 0.001)
+            #expect(panel.frame.maxY == 800 + margin)
+        }
+    }
+}
+
+private extension NSView {
+    /// This view or the first one under it of a kind.
+    func firstDescendant<V: NSView>(_ kind: V.Type) -> V? {
+        if let found = self as? V {
+            return found
+        }
+        for subview in subviews {
+            if let found = subview.firstDescendant(kind) {
+                return found
+            }
+        }
+        return nil
+    }
+}
+
+/// How high the list really is: the view itself, laid out off-screen with made-up
+/// items. The numbers follow the system's fonts, so these compare heights with each
+/// other and with wide bounds, and name none.
+@MainActor
+@Suite struct MenuBarDropdownNaturalHeightTests {
+    /// A model that reads no menu bar: it is told what was found, or is left waiting.
+    private func model(_ items: [OtherMenuBarItem], allowed: Bool = true, answers: Bool = true, shown: Bool = false) -> MenuBarDropdownModel {
+        var environment = MenuBarDropdownModel.Environment()
+        environment.isAllowed = { allowed }
+        environment.scan = { answer in
+            if answers {
+                answer(MenuBarScan(items: items))
+            }
+        }
+        environment.isShownInMenuBar = { shown }
+        environment.log = { _ in }
+        let model = MenuBarDropdownModel(environment: environment)
+        model.reload()
+        return model
+    }
+
+    private func rows(_ count: Int) -> [OtherMenuBarItem] {
+        (0..<count).map { item("row-\($0)") }
+    }
+
+    private func height(_ model: MenuBarDropdownModel) -> CGFloat {
+        MenuBarDropdownView.naturalHeight(of: model)
+    }
+
+    /// While the icons are read, with none hidden, and without access: each is as
+    /// high as its few words and the button, far below the most, and in whole points.
+    @Test func theStatesWithoutRowsAreAsHighAsTheirWords() {
+        let loading = model([], answers: false)
+        let empty = model([])
+        let access = model([], allowed: false)
+        #expect(loading.state == .loading)
+        #expect(empty.state == .loaded)
+        #expect(access.state == .needsAccess)
+
+        for state in [loading, empty, access] {
+            #expect(height(state) > 60)
+            #expect(height(state) < 200)
+            #expect(height(state) == height(state).rounded())
+            #expect(MenuBarDropdownView.size(for: state) == CGSize(width: MenuBarDropdownView.width, height: height(state)))
+        }
+        // One line of words is lower than a line and an explanation.
+        #expect(height(loading) < height(empty))
+        #expect(height(loading) < height(access))
+    }
+
+    /// Every row adds its own height, the same for rows of the same kind, and the
+    /// first row is not lost in room kept for more.
+    @Test func everyRowAddsItsOwnHeight() {
+        let heights = (1...6).map { height(model(rows($0))) }
+        let steps = zip(heights, heights.dropFirst()).map { $1 - $0 }
+        // To the point: the heights are in whole points, a row need not be.
+        #expect(steps.allSatisfy { abs($0 - steps[0]) <= 1 })
+        #expect(steps[0] > 20)
+        #expect(steps[0] < 50)
+        // One row: the row, the room around it, and the button.
+        #expect(heights[0] < steps[0] + 80)
+        #expect(heights[0] > steps[0])
+    }
+
+    /// A row that says whose the icon is has a second line and is higher for it.
+    @Test func aRowWithTwoLinesIsHigher() {
+        let plain = height(model([item("a"), item("b")]))
+        let detailed = height(model([item("a"), item("b", detail: "Sample Notes")]))
+        #expect(detailed > plain)
+        #expect(detailed < plain + 30)
+    }
+
+    /// The most holds ten rows; with many more the view would be higher than the
+    /// most, and is drawn at the most, where the rows scroll.
+    @Test func theMostHoldsTenRowsAndCutsALongList() {
+        let ten = model(rows(10))
+        #expect(height(ten) <= MenuBarDropdownView.maximumHeight)
+        #expect(MenuBarDropdownView.size(for: ten).height == height(ten))
+
+        let many = model(rows(40))
+        #expect(height(many) > MenuBarDropdownView.maximumHeight * 2)
+        #expect(MenuBarDropdownView.size(for: many) == CGSize(width: MenuBarDropdownView.width, height: MenuBarDropdownView.maximumHeight))
+        #expect(height(model(rows(14))) > MenuBarDropdownView.maximumHeight)
+    }
+
+    /// The button says one thing or the other, and the list is as high either way.
+    @Test func theButtonsWordsDoNotChangeTheHeight() {
+        let hidden = model(rows(3))
+        let shown = model(rows(3), shown: true)
+        #expect(hidden.toggleTitle == "Show in menu bar")
+        #expect(shown.toggleTitle == "Hide in menu bar")
+        #expect(height(shown) == height(hidden))
+    }
+
+    /// The panel measures the view itself unless a test says otherwise.
+    @Test func thePanelMeasuresTheView() {
+        let desk = Desk()
+        desk.found = rows(3)
+        let controller = MenuBarDropdownController(model: desk.model())
+        controller.listensToTheSystem = false
+        controller.putsThePanelOnScreen = false
+        controller.screens = { [MenuBarScreen(frame: CGRect(x: 0, y: 0, width: 1600, height: 1000), visibleFrame: CGRect(x: 0, y: 0, width: 1600, height: 968))] }
+        controller.anchorFrame = { CGRect(x: 1200, y: 968, width: 36, height: 32) }
+        controller.pointer = { CGPoint(x: 1218, y: 984) }
+        controller.everyFrame = { _ in {} }
+        controller.after = { _, _ in }
+        controller.toggle()
+        #expect(controller.sheetHeight == MenuBarDropdownView.naturalHeight(of: controller.model))
+        #expect(controller.sheetHeight < MenuBarDropdownView.maximumHeight)
+        #expect(controller.restingOrigin.y + ScreenshotPanelSurface.margin + controller.sheetHeight == 964)
+    }
+}
+
 @MainActor
 @Suite struct MenuBarDropdownDrawingTests {
-    /// Drawn off-screen with made-up items, in each of its states.
-    @Test(arguments: ["list", "empty", "access"])
+    /// Drawn off-screen with made-up items, in each of its states, as high as it is
+    /// in that state.
+    @Test(arguments: ["list", "many", "empty", "access", "loading"])
     func theListIsDrawn(_ state: String) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("CutterTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1018,9 +1651,27 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
         #expect(CommandLineTool.run(["--snapshot-menu-bar-list", file.path, state]) == 0)
 
         let drawn = try #require(NSBitmapImageRep(data: Data(contentsOf: file)))
-        #expect(CGFloat(drawn.pixelsWide) / CGFloat(drawn.pixelsHigh) == MenuBarDropdownView.size.width / MenuBarDropdownView.size.height)
-        #expect(drawn.pixelsWide >= Int(MenuBarDropdownView.size.width))
+        let size = MenuBarDropdownView.size(for: CommandLineTool.menuBarListModel(state: state))
+        #expect(drawn.pixelsWide >= Int(size.width))
+        let scale = CGFloat(drawn.pixelsWide) / size.width
+        #expect(CGFloat(drawn.pixelsHigh) == size.height * scale)
+        // More than fit are drawn at the most the list is high; anything else is lower.
+        if state == "many" {
+            #expect(size.height == MenuBarDropdownView.maximumHeight)
+        } else {
+            #expect(size.height < MenuBarDropdownView.maximumHeight)
+        }
         #expect(CommandLineTool.run(["--snapshot-menu-bar-list"]) == 2)
+    }
+
+    @Test func theStatesThatAreDrawn() {
+        #expect(CommandLineTool.menuBarListModel(state: "list").items.count == 5)
+        #expect(CommandLineTool.menuBarListModel(state: nil).items.count == 5)
+        #expect(CommandLineTool.menuBarListModel(state: "many").items.count == 16)
+        #expect(CommandLineTool.menuBarListModel(state: "empty").state == .loaded)
+        #expect(CommandLineTool.menuBarListModel(state: "empty").items.isEmpty)
+        #expect(CommandLineTool.menuBarListModel(state: "access").state == .needsAccess)
+        #expect(CommandLineTool.menuBarListModel(state: "loading").state == .loading)
     }
 
     /// The made-up items are no app's: every name says it is a sample.
@@ -1029,6 +1680,14 @@ private func keyDown(_ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [])
         #expect(samples.count == 5)
         #expect(samples.allSatisfy { $0.pid == 0 && $0.element == nil })
         #expect(samples.allSatisfy { ($0.detail ?? $0.title).hasPrefix("Sample ") })
+
+        // Asked for more than there are names, they are still samples, each its own.
+        let many = CommandLineTool.sampleExtras(count: 16)
+        #expect(many.count == 16)
+        #expect(Set(many.map(\.id)).count == 16)
+        #expect(Set(many.map { "\($0.title) \($0.detail ?? "")" }).count == 16)
+        #expect(many.allSatisfy { $0.pid == 0 && $0.element == nil })
+        #expect(many.allSatisfy { ($0.detail ?? $0.title).hasPrefix("Sample ") })
     }
 
     @Test func theWordsOfTheListAreInSentenceCase() {

@@ -39,6 +39,9 @@ final class MenuBarDropdownModel: ObservableObject {
         /// Closes the list without its going-away, for what leads straight on to
         /// something else in the menu bar. Set by the panel's controller.
         var closeAtOnce: () -> Void = {}
+        /// The icons have been read: what the list holds has changed, and with it
+        /// how high it is. Set by the panel's controller.
+        var listed: () -> Void = {}
         /// Counts only.
         var log: (String) -> Void = { NSLog("Cutter: menu bar: %@", $0) }
     }
@@ -75,6 +78,7 @@ final class MenuBarDropdownModel: ObservableObject {
             self.selection = self.items.isEmpty ? nil : 0
             self.state = .loaded
             self.environment.log("\(self.items.count) hidden item(s) listed")
+            self.environment.listed()
         }
     }
 
@@ -133,24 +137,50 @@ final class MenuBarDropdownModel: ObservableObject {
 }
 
 /// The list itself. The panel's surface, glass or blur, is `ScreenshotPanelSurface`.
+///
+/// It is as wide as it always is and as high as it is given. How high that should be
+/// is `naturalHeight(of:)`: what is in it, with nothing left over. The panel gives it
+/// that, up to `maximumHeight`; a longer list scrolls.
 struct MenuBarDropdownView: View {
     @ObservedObject var model: MenuBarDropdownModel
     /// A plain background for drawing the view off-screen.
     var opaqueBackground = false
+    /// Laid out to be measured: the rows at their full length, not in a scroll view,
+    /// and nothing stretched to fill a height.
+    var isMeasured = false
 
-    static let size = CGSize(width: 300, height: 316)
+    static let width: CGFloat = 300
+    /// The most the list is high. Ten rows or so fit; more scroll.
+    static let maximumHeight: CGFloat = 420
     static let tip = "Hold ⌘ and drag icons left of the divider to hide them."
 
     var body: some View {
         VStack(spacing: 0) {
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if isMeasured {
+                content
+            } else {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
             Divider()
             footer
         }
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(width: Self.width)
         .background(opaqueBackground ? Color(nsColor: .windowBackgroundColor) : Color.clear)
         .withoutAnimations()
+    }
+
+    /// How high the view is with what the model holds now and nothing left over:
+    /// the rows, or the words that stand in for them, the line and the button below.
+    /// Measured by laying the same view out off-screen, so it follows the fonts.
+    static func naturalHeight(of model: MenuBarDropdownModel) -> CGFloat {
+        let measured = NSHostingController(rootView: MenuBarDropdownView(model: model, isMeasured: true))
+        return measured.sizeThatFits(in: CGSize(width: width, height: 10_000)).height.rounded(.up)
+    }
+
+    /// The size the view is drawn at: its natural height, up to the most.
+    static func size(for model: MenuBarDropdownModel) -> CGSize {
+        CGSize(width: width, height: min(naturalHeight(of: model), maximumHeight))
     }
 
     @ViewBuilder private var content: some View {
@@ -183,28 +213,39 @@ struct MenuBarDropdownView: View {
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 22)
+        .padding(.vertical, 18)
     }
 
-    private var list: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical) {
-                VStack(spacing: 2) {
-                    ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-                        MenuBarDropdownRow(item: item, isSelected: model.selection == index)
-                            .id(item.id)
-                            .onTapGesture {
-                                model.open(item)
-                            }
-                    }
+    /// The rows in a scroll view. They fit it exactly until there are more than the
+    /// list has room for, and scroll only then.
+    @ViewBuilder private var list: some View {
+        if isMeasured {
+            rows
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    rows
                 }
-                .padding(8)
-            }
-            .onChange(of: model.selection) { selected in
-                if let selected, model.items.indices.contains(selected) {
-                    proxy.scrollTo(model.items[selected].id)
+                .onChange(of: model.selection) { selected in
+                    if let selected, model.items.indices.contains(selected) {
+                        proxy.scrollTo(model.items[selected].id)
+                    }
                 }
             }
         }
+    }
+
+    private var rows: some View {
+        VStack(spacing: 2) {
+            ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
+                MenuBarDropdownRow(item: item, isSelected: model.selection == index)
+                    .id(item.id)
+                    .onTapGesture {
+                        model.open(item)
+                    }
+            }
+        }
+        .padding(8)
     }
 
     private var footer: some View {
@@ -297,6 +338,13 @@ private extension String {
 /// keyboard, for the tenth of a second it takes, and a click on Cutter's icon in that
 /// time turns it round. What leads straight on to something else in the menu bar,
 /// choosing an item or showing the icons there, closes it at once instead.
+///
+/// The list is as high as what is in it, up to a most. Its top edge stays the gap
+/// below the menu bar whatever its height: when what is in it changes while it is
+/// open, it grows or shrinks at the bottom. What is in it is read when it opens, which
+/// takes a moment, so the list waits that moment, clear, and comes in at the height
+/// it will have. Only when the reading takes longer does it come in saying that it is
+/// looking, and change height when the answer is there.
 final class MenuBarDropdownController: KeyboardPanelController {
     /// A click on Cutter's icon while the list is open can reach Cutter twice: as
     /// something outside the list, which closes it, and as a click on the icon, which
@@ -304,6 +352,9 @@ final class MenuBarDropdownController: KeyboardPanelController {
     static let reopenGuard: TimeInterval = 0.35
     /// The room between the menu bar and the list.
     static let gap: CGFloat = 4
+    /// How long the list waits, clear, for the icons to be read before it comes in
+    /// without them. Reading them takes a few hundredths of a second.
+    static let patience: TimeInterval = 0.08
 
     enum Phase: Equatable {
         case hidden
@@ -326,6 +377,8 @@ final class MenuBarDropdownController: KeyboardPanelController {
     var after: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
+    /// How high the list is with what the model holds and nothing left over.
+    var naturalHeight: (MenuBarDropdownModel) -> CGFloat = { MenuBarDropdownView.naturalHeight(of: $0) }
 
     private(set) var phase = Phase.hidden
     /// How the sheet is drawn right now.
@@ -339,10 +392,17 @@ final class MenuBarDropdownController: KeyboardPanelController {
     private var stopFrames: (() -> Void)?
     /// How many frames the motion under way has drawn. For the log.
     private var framesDrawn = 0
+    /// How high the sheet is.
+    private(set) var sheetHeight = MenuBarCleanupGeometry.dropdownMinimumHeight
     /// Where the panel's window is when the sheet is at rest.
-    private var restingOrigin = CGPoint.zero
+    private(set) var restingOrigin = CGPoint.zero
     /// Where along the sheet's top edge it grows from, from its left edge.
-    private(set) var anchorX = MenuBarDropdownView.size.width / 2
+    private(set) var anchorX = MenuBarDropdownView.width / 2
+    /// What the list hangs under, and the displays there were, since it opened.
+    private var hangsUnder = CGRect.zero
+    private var hangsOn: [MenuBarScreen] = []
+    /// Open and still clear: giving the icons a moment to be read before coming in.
+    private(set) var isWaitingForTheIcons = false
 
     init(model: MenuBarDropdownModel = MenuBarDropdownModel()) {
         self.model = model
@@ -352,6 +412,9 @@ final class MenuBarDropdownController: KeyboardPanelController {
         }
         model.environment.closeAtOnce = { [weak self] in
             self?.closeAtOnce(.command)
+        }
+        model.environment.listed = { [weak self] in
+            self?.iconsWereListed()
         }
         onClose = { [weak self] _ in
             self?.model.forget()
@@ -390,16 +453,77 @@ final class MenuBarDropdownController: KeyboardPanelController {
         // starts from, and is moved to its own before anything of it shows.
         panel?.alphaValue = 0
         super.present()
-        let margin = ScreenshotPanelSurface.margin
-        let sheet = MenuBarDropdownView.size
-        let anchor = anchor()
-        restingOrigin = Self.origin(
-            forPanelOfSize: CGSize(width: sheet.width + 2 * margin, height: sheet.height + 2 * margin),
-            margin: margin, under: anchor, on: screens()
-        )
-        anchorX = MenuBarDropdownMotion.anchorX(iconMidX: anchor.midX, sheetMinX: restingOrigin.x + margin, sheetWidth: sheet.width)
+        hangsUnder = anchor()
+        hangsOn = screens()
         pose = MenuBarDropdownMotion.enterStart(reduceMotion: reduceMotion())
-        beginMotion(.entering)
+        fit()
+        if model.state == .loading {
+            waitForTheIcons()
+        } else {
+            beginMotion(.entering)
+        }
+    }
+
+    /// Makes the sheet as high as what is in it, up to the most and to what the
+    /// display has room for, with its top edge the gap below the menu bar. Called
+    /// when the list opens and whenever what is in it has changed. The sheet is
+    /// drawn as it was: a change of height on the way in or out does not start the
+    /// motion over.
+    private func fit() {
+        let margin = ScreenshotPanelSurface.margin
+        let width = MenuBarDropdownView.width
+        sheetHeight = MenuBarCleanupGeometry.dropdownHeight(
+            fitting: naturalHeight(model), atMost: MenuBarDropdownView.maximumHeight, under: hangsUnder, on: hangsOn, gap: Self.gap
+        )
+        restingOrigin = Self.origin(
+            forPanelOfSize: CGSize(width: width + 2 * margin, height: sheetHeight + 2 * margin),
+            margin: margin, under: hangsUnder, on: hangsOn
+        )
+        anchorX = MenuBarDropdownMotion.anchorX(iconMidX: hangsUnder.midX, sheetMinX: restingOrigin.x + margin, sheetWidth: width)
+        if let panel {
+            Self.size(panel, forSheetOfHeight: sheetHeight, restingAt: restingOrigin, lift: pose.lift)
+        }
+        apply(pose)
+    }
+
+    /// Gives the panel's window the size for a sheet of a height, with the clear
+    /// margin all round, where the sheet's top edge is where it was. Both are set in
+    /// one go, so the top edge is never anywhere else, and the surface is laid out
+    /// at once, so that the sheet has its new size before anything is drawn on it.
+    static func size(_ panel: NSPanel, forSheetOfHeight height: CGFloat, restingAt origin: CGPoint, lift: CGFloat) {
+        let margin = ScreenshotPanelSurface.margin
+        let size = CGSize(width: MenuBarDropdownView.width + 2 * margin, height: height + 2 * margin)
+        panel.setFrame(NSRect(origin: Self.origin(restingAt: origin, lift: lift), size: size), display: true)
+        panel.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    /// Open, clear, and not moving yet: the icons are being read, and in a moment
+    /// the list comes in with them. If they are not there by then, it comes in
+    /// without them.
+    private func waitForTheIcons() {
+        endMotion()
+        let run = motion
+        phase = .entering
+        isWaitingForTheIcons = true
+        apply(pose)
+        after(Self.patience) { [weak self] in
+            guard let self, run == self.motion, self.isWaitingForTheIcons else {
+                return
+            }
+            self.beginMotion(.entering)
+        }
+    }
+
+    /// The icons have been read. The list takes the height of what it holds now,
+    /// and comes in if it was waiting for this.
+    private func iconsWereListed() {
+        guard isOpen else {
+            return
+        }
+        fit()
+        if isWaitingForTheIcons {
+            beginMotion(.entering)
+        }
     }
 
     /// Closing goes by way of going away, which takes a moment. Meanwhile the list is
@@ -411,8 +535,9 @@ final class MenuBarDropdownController: KeyboardPanelController {
         if reason != .command, reason != .toggledOff {
             clickedAwayAt = now()
         }
-        // The Mac going to sleep is no time for a flourish.
-        guard reason != .sleep else {
+        // The Mac going to sleep is no time for a flourish, and a list of which
+        // nothing is to be seen yet has nothing to go away.
+        guard reason != .sleep, pose.opacity > 0 else {
             closeAtOnce(reason)
             return
         }
@@ -498,8 +623,8 @@ final class MenuBarDropdownController: KeyboardPanelController {
                     panel.invalidateShadow()
                 }
                 // Whether the frames came, and how many: none means it was put
-                // there in one go by the deadline.
-                NSLog("Cutter: %@ came in over %d frame(s)", name, framesDrawn)
+                // there in one go by the deadline. And how high the list is.
+                NSLog("Cutter: %@ came in over %d frame(s), %d pt high", name, framesDrawn, Int(sheetHeight))
             }
         case .leaving:
             closeAtOnce(leavingReason ?? .command)
@@ -511,6 +636,7 @@ final class MenuBarDropdownController: KeyboardPanelController {
         motion += 1
         stopFrames?()
         stopFrames = nil
+        isWaitingForTheIcons = false
     }
 
     private func apply(_ pose: MenuBarDropdownMotion.Pose) {
@@ -526,8 +652,7 @@ final class MenuBarDropdownController: KeyboardPanelController {
     /// clear margin the window keeps around it.
     static func draw(_ pose: MenuBarDropdownMotion.Pose, on panel: NSPanel, restingAt origin: CGPoint, anchorX: CGFloat) {
         panel.alphaValue = pose.opacity
-        // To the half point: a whole pixel where a point is two pixels across.
-        panel.setFrameOrigin(CGPoint(x: origin.x, y: origin.y + (pose.lift * 2).rounded() / 2))
+        panel.setFrameOrigin(Self.origin(restingAt: origin, lift: pose.lift))
         guard let sheet = (panel.contentView as? ScreenshotPanelSurface)?.sheet, let layer = sheet.layer else {
             return
         }
@@ -538,6 +663,12 @@ final class MenuBarDropdownController: KeyboardPanelController {
             scale: pose.scale, about: CGPoint(x: anchorX, y: top), in: sheet.bounds.size, anchorPoint: layer.anchorPoint
         )
         CATransaction.commit()
+    }
+
+    /// Where the panel's window is when the sheet is this much above its resting
+    /// place. To the half point: a whole pixel where a point is two pixels across.
+    static func origin(restingAt origin: CGPoint, lift: CGFloat) -> CGPoint {
+        CGPoint(x: origin.x, y: origin.y + (lift * 2).rounded() / 2)
     }
 
     /// The transform that sizes a layer about a point of its own, given in the
@@ -585,7 +716,13 @@ final class MenuBarDropdownController: KeyboardPanelController {
     }
 
     override func makeContent() -> (view: NSView, size: CGSize) {
-        (NSHostingView(rootView: MenuBarDropdownView(model: model)), MenuBarDropdownView.size)
+        let hosting = NSHostingView(rootView: MenuBarDropdownView(model: model))
+        // The view is as high as the sheet it is in, which is as high as the panel
+        // makes it. It asks for no size of its own: what it would ask for changes
+        // with what is in it, and would pull at the window.
+        hosting.sizingOptions = []
+        let height = min(naturalHeight(model), MenuBarDropdownView.maximumHeight)
+        return (hosting, CGSize(width: MenuBarDropdownView.width, height: max(height, MenuBarCleanupGeometry.dropdownMinimumHeight)))
     }
 
     /// What the list hangs under: Cutter's icon on the display the pointer is on. Every
@@ -618,7 +755,7 @@ final class MenuBarDropdownController: KeyboardPanelController {
 }
 
 /// The list's panel. It stays where it is put, also when that is partly under the
-/// menu bar: see `MenuBarDropdownController.makePanel()`.
+/// menu bar: see `MenuBarDropdownController.makeBarePanel(contentRect:)`.
 final class MenuBarDropdownPanel: KeyPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect

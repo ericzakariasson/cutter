@@ -439,6 +439,90 @@ private let wide = MenuBarScreen(
     }
 }
 
+/// How high the list's sheet is, and that its top edge does not depend on that.
+@Suite struct MenuBarDropdownHeightGeometryTests {
+    private let screens = [notched, wide]
+    private let icon = CGRect(x: 1200, y: 967, width: 36, height: 33)
+    /// A low display with a Dock along its lower edge: a 30 pt menu bar, and a Dock
+    /// 60 pt high.
+    private let low = MenuBarScreen(
+        frame: CGRect(x: 0, y: 0, width: 1200, height: 400),
+        visibleFrame: CGRect(x: 0, y: 60, width: 1200, height: 310)
+    )
+    private let lowIcon = CGRect(x: 800, y: 370, width: 36, height: 30)
+
+    private func height(_ natural: CGFloat) -> CGFloat {
+        Geometry.dropdownHeight(fitting: natural, atMost: 420, under: icon, on: screens)
+    }
+
+    @Test(arguments: [95, 127, 228, 419, 420] as [CGFloat])
+    func asHighAsWhatIsInIt(_ natural: CGFloat) {
+        #expect(height(natural) == natural)
+    }
+
+    @Test(arguments: [421, 600, 5_000] as [CGFloat])
+    func noHigherThanTheMost(_ natural: CGFloat) {
+        #expect(height(natural) == 420)
+    }
+
+    /// Both edges of the sheet are on whole points: a part of a point more is a
+    /// whole point more, and the most is still the most.
+    @Test func inWholePoints() {
+        #expect(height(227.2) == 228)
+        #expect(height(419.5) == 420)
+        #expect(height(420.4) == 420)
+    }
+
+    /// On a low display the sheet ends short of the Dock, however much is in it and
+    /// whatever the most is.
+    @Test func onALowDisplayItEndsShortOfTheLowerEdge() {
+        // Its top edge is at 366, 4 pt under the bar. The Dock's top is at 60, and
+        // the sheet keeps 8 pt clear of it.
+        let capped = Geometry.dropdownHeight(fitting: 600, atMost: 420, under: lowIcon, on: [low])
+        #expect(capped == 298)
+        let sheet = Geometry.dropdownSheet(size: CGSize(width: 300, height: capped), under: lowIcon, on: [low])
+        #expect(sheet.maxY == 366)
+        #expect(sheet.minY == 68)
+        // What fits is left as it is.
+        #expect(Geometry.dropdownHeight(fitting: 200, atMost: 420, under: lowIcon, on: [low]) == 200)
+        // The room is that display's own: the same list on a higher display is not cut.
+        #expect(Geometry.dropdownHeight(fitting: 600, atMost: 420, under: icon, on: [notched, low]) == 420)
+    }
+
+    /// On a display that stands above the first, the room is counted from that
+    /// display's lower edge and not from zero.
+    @Test func onAnotherDisplayByThatDisplaysOwnNumbers() {
+        // Its top edge is at 2266; that display's lower edge is at 1000, and 8 pt are kept clear.
+        let onWide = CGRect(x: 2000, y: 2270, width: 36, height: 30)
+        #expect(Geometry.dropdownHeight(fitting: 5_000, atMost: 2_000, under: onWide, on: screens) == 1258)
+        #expect(Geometry.dropdownHeight(fitting: 5_000, atMost: 420, under: onWide, on: screens) == 420)
+    }
+
+    /// It is never so low that nothing fits in it, on however absurd a display.
+    @Test func neverLessThanTheLeast() {
+        #expect(height(10) == Geometry.dropdownMinimumHeight)
+        let slit = MenuBarScreen(frame: CGRect(x: 0, y: 0, width: 1200, height: 90), visibleFrame: CGRect(x: 0, y: 0, width: 1200, height: 60))
+        let onSlit = CGRect(x: 800, y: 60, width: 36, height: 30)
+        #expect(Geometry.dropdownHeight(fitting: 300, atMost: 420, under: onSlit, on: [slit]) == Geometry.dropdownMinimumHeight)
+    }
+
+    /// The top edge is the same whatever the height: the sheet grows and shrinks at
+    /// the bottom, and stays where it is from side to side.
+    @Test func theTopEdgeStaysWhateverTheHeight() {
+        #expect(Geometry.dropdownTop(under: icon, on: screens) == 963)
+        let heights: [CGFloat] = [80, 95, 228, 316, 420]
+        let sheets = heights.map { Geometry.dropdownSheet(size: CGSize(width: 300, height: $0), under: icon, on: screens) }
+        for (sheet, height) in zip(sheets, heights) {
+            #expect(sheet.maxY == 963)
+            #expect(sheet.minY == 963 - height)
+            #expect(sheet.minX == sheets[0].minX)
+        }
+        // Also where the anchor says it is higher than the bar's lower edge.
+        #expect(Geometry.dropdownTop(under: CGRect(x: 1200, y: 995, width: 36, height: 5), on: screens) == 963)
+        #expect(Geometry.dropdownTop(under: CGRect(x: 2000, y: 2270, width: 36, height: 30), on: screens) == 2266)
+    }
+}
+
 @Suite struct MenuBarIconClickTests {
     private func route(secondary: Bool = false, control: Bool = false, option: Bool = false, on: Bool = true, always: Bool = false) -> MenuBarIconClick {
         MenuBarIconClick.route(isSecondaryButton: secondary, control: control, option: option, cleanupEnabled: on, alwaysHiddenEnabled: always)

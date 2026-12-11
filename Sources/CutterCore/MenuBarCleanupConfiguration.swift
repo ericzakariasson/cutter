@@ -339,13 +339,47 @@ public enum MenuBarCleanupGeometry {
         size: CGSize, under anchor: CGRect, on screens: [MenuBarScreen], gap: CGFloat = 4, inset: CGFloat = 8
     ) -> CGRect {
         var minX = anchor.midX - size.width / 2
-        var top = anchor.minY - gap
-        let middle = CGPoint(x: anchor.midX, y: anchor.midY)
-        if let screen = screens.first(where: { $0.frame.contains(middle) }) ?? screens.first {
+        if let screen = dropdownScreen(under: anchor, on: screens) {
             minX = max(min(minX, screen.frame.maxX - inset - size.width), screen.frame.minX + inset)
+        }
+        let top = dropdownTop(under: anchor, on: screens, gap: gap)
+        return CGRect(x: minX.rounded(), y: top - size.height, width: size.width, height: size.height)
+    }
+
+    /// Where the top edge of the list's sheet is: the gap below the menu bar. It does
+    /// not depend on how high the sheet is, so a sheet that changes height keeps its
+    /// top edge and grows or shrinks at the bottom.
+    public static func dropdownTop(under anchor: CGRect, on screens: [MenuBarScreen], gap: CGFloat = 4) -> CGFloat {
+        var top = anchor.minY - gap
+        if let screen = dropdownScreen(under: anchor, on: screens) {
             top = min(top, screen.frame.maxY - screen.menuBarHeight - gap)
         }
-        return CGRect(x: minX.rounded(), y: (top - size.height).rounded(), width: size.width, height: size.height)
+        return top.rounded()
+    }
+
+    /// The least the list's sheet is ever high, whatever the display.
+    public static let dropdownMinimumHeight: CGFloat = 80
+
+    /// How high the list's sheet is: as high as what is in it, and no higher than
+    /// the most it may be. It also ends short of the lower edge of what the display
+    /// has free, the Dock left out, so that all of it is on the display however low
+    /// the display is. In whole points, so that both its edges are.
+    public static func dropdownHeight(
+        fitting natural: CGFloat, atMost maximum: CGFloat, under anchor: CGRect, on screens: [MenuBarScreen],
+        gap: CGFloat = 4, inset: CGFloat = 8
+    ) -> CGFloat {
+        var height = min(natural.rounded(.up), maximum)
+        if let screen = dropdownScreen(under: anchor, on: screens) {
+            let room = dropdownTop(under: anchor, on: screens, gap: gap) - (screen.visibleFrame.minY + inset)
+            height = min(height, room.rounded(.down))
+        }
+        return max(height, dropdownMinimumHeight)
+    }
+
+    /// The display the list hangs on: the one its anchor is on.
+    private static func dropdownScreen(under anchor: CGRect, on screens: [MenuBarScreen]) -> MenuBarScreen? {
+        let middle = CGPoint(x: anchor.midX, y: anchor.midY)
+        return screens.first(where: { $0.frame.contains(middle) }) ?? screens.first
     }
 
     /// Where the pointer has to be for resting or scrolling to show the hidden icons:

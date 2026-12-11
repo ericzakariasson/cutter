@@ -260,22 +260,16 @@ enum CommandLineTool {
     /// without Accessibility access.
     private static func snapshotMenuBarList(to path: String?, state: String? = nil) -> Int32 {
         guard let path else {
-            print("usage: Cutter --snapshot-menu-bar-list <file.png> [list | empty | access]")
+            print("usage: Cutter --snapshot-menu-bar-list <file.png> [list | many | empty | access | loading]")
             return 2
         }
         _ = NSApplication.shared
-        var environment = MenuBarDropdownModel.Environment()
-        environment.isAllowed = { state != "access" }
-        environment.scan = { $0(MenuBarScan(items: state == "empty" ? [] : sampleExtras())) }
-        environment.log = { _ in }
-        let model = MenuBarDropdownModel(environment: environment)
-        model.reload()
-        if state != "empty", state != "access" {
-            model.selection = 1
-        }
+        let model = menuBarListModel(state: state)
         let view = NSHostingView(rootView: MenuBarDropdownView(model: model, opaqueBackground: true))
+        view.sizingOptions = []
+        // As high as the list is in that state: what is in it, up to the most.
         let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: MenuBarDropdownView.size),
+            contentRect: NSRect(origin: .zero, size: MenuBarDropdownView.size(for: model)),
             styleMask: [.borderless], backing: .buffered, defer: false
         )
         window.contentView = view
@@ -288,8 +282,43 @@ enum CommandLineTool {
         }
     }
 
+    /// The list in one of its states, with made-up items: a few, more than fit, none,
+    /// without Accessibility access, or still being read.
+    static func menuBarListModel(state: String?) -> MenuBarDropdownModel {
+        var environment = MenuBarDropdownModel.Environment()
+        environment.isAllowed = { state != "access" }
+        environment.scan = { answer in
+            switch state {
+            case "loading": break
+            case "empty": answer(MenuBarScan(items: []))
+            case "many": answer(MenuBarScan(items: sampleExtras(count: 16)))
+            default: answer(MenuBarScan(items: sampleExtras()))
+            }
+        }
+        environment.log = { _ in }
+        let model = MenuBarDropdownModel(environment: environment)
+        model.reload()
+        if !model.items.isEmpty {
+            model.selection = 1
+        }
+        return model
+    }
+
     /// Made-up menu bar items for the drawing: names that are no app's, with symbols
-    /// for icons.
+    /// for icons. Asked for more than there are names, they come round again with a
+    /// number.
+    static func sampleExtras(count: Int) -> [OtherMenuBarItem] {
+        let samples = sampleExtras()
+        return (0..<count).map { index in
+            let sample = samples[index % samples.count]
+            let round = index / samples.count + 1
+            return OtherMenuBarItem(
+                id: "sample-\(index)", pid: 0, title: round > 1 ? "\(sample.title) \(round)" : sample.title,
+                detail: sample.detail, icon: sample.icon, frame: sample.frame, section: sample.section
+            )
+        }
+    }
+
     static func sampleExtras() -> [OtherMenuBarItem] {
         let samples: [(title: String, detail: String?, symbol: String, section: OtherMenuBarItem.Section)] = [
             ("Sample Timer", nil, "timer", .hidden),
