@@ -248,6 +248,13 @@ class KeyboardPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The panel before it is fitted out: no title bar and no window background, so
+    /// that the surface is all there is to see. A subclass that needs a panel of a
+    /// kind of its own makes it here.
+    func makeBarePanel(contentRect: NSRect) -> KeyPanel {
+        KeyPanel(contentRect: contentRect, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
+    }
+
     /// Builds the panel without showing it.
     func makePanel() -> KeyPanel {
         let content = makeContent()
@@ -257,13 +264,7 @@ class KeyboardPanelController: NSObject, NSWindowDelegate {
             self?.close(.clickElsewhere)
         }
 
-        // No title bar and no window background: the surface is all there is to see.
-        let panel = KeyPanel(
-            contentRect: surface.frame,
-            styleMask: [.nonactivatingPanel, .borderless],
-            backing: .buffered,
-            defer: true
-        )
+        let panel = makeBarePanel(contentRect: surface.frame)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = !ScreenshotPanelSurface.drawsItsOwnShadow

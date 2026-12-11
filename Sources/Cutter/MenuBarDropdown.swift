@@ -34,7 +34,11 @@ final class MenuBarDropdownModel: ObservableObject {
         var isShownInMenuBar: () -> Bool = { false }
         var open: (OtherMenuBarItem) -> Void = { _ in }
         var toggleInMenuBar: () -> Void = {}
+        /// Closes the list the way Escape does.
         var close: () -> Void = {}
+        /// Closes the list without its going-away, for what leads straight on to
+        /// something else in the menu bar. Set by the panel's controller.
+        var closeAtOnce: () -> Void = {}
         /// Counts only.
         var log: (String) -> Void = { NSLog("Cutter: menu bar: %@", $0) }
     }
@@ -94,16 +98,17 @@ final class MenuBarDropdownModel: ObservableObject {
                 open(items[selection])
             }
         case .toggleInMenuBar:
-            environment.close()
+            environment.closeAtOnce()
             environment.toggleInMenuBar()
         case .close:
             environment.close()
         }
     }
 
-    /// Opens an item: the list goes, and the item is pressed where it is in the menu bar.
+    /// Opens an item: the list goes at once, and the item is pressed where it is in
+    /// the menu bar.
     func open(_ item: OtherMenuBarItem) {
-        environment.close()
+        environment.closeAtOnce()
         environment.open(item)
     }
 
@@ -285,13 +290,27 @@ private extension String {
 /// Shows and hides the list under Cutter's icon. It is a panel like the others: it has
 /// the keyboard while it is open, never makes Cutter the active app, and closes on
 /// Escape, on a click elsewhere, and when anything else takes the keyboard.
+///
+/// Unlike the others it comes and goes with a little motion; see `MenuBarDropdownMotion`.
+/// Coming in changes nothing about when it is open: it has the keyboard from the
+/// first moment. Going away comes before closing: the list stays open, with the
+/// keyboard, for the tenth of a second it takes, and a click on Cutter's icon in that
+/// time turns it round. What leads straight on to something else in the menu bar,
+/// choosing an item or showing the icons there, closes it at once instead.
 final class MenuBarDropdownController: KeyboardPanelController {
     /// A click on Cutter's icon while the list is open can reach Cutter twice: as
     /// something outside the list, which closes it, and as a click on the icon, which
-    /// asks for the list. Asked this soon after such a close, it stays closed.
+    /// asks for the list. Asked this soon after such a click, it stays closed.
     static let reopenGuard: TimeInterval = 0.35
     /// The room between the menu bar and the list.
     static let gap: CGFloat = 4
+
+    enum Phase: Equatable {
+        case hidden
+        case entering
+        case shown
+        case leaving
+    }
 
     let model: MenuBarDropdownModel
     /// Where Cutter's icon is on screen.
@@ -299,7 +318,31 @@ final class MenuBarDropdownController: KeyboardPanelController {
     var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     var screens: () -> [MenuBarScreen] = { MenuBarCleanupController.currentScreens() }
     var now: () -> Date = { Date() }
-    private var closedByClickAt: Date?
+    /// Whether the user has asked macOS for less motion. Then the list only fades.
+    var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Calls back with the time, in seconds, for every frame until the returned
+    /// closure is called. Tests move the time themselves.
+    var everyFrame: (@escaping (TimeInterval) -> Void) -> () -> Void = MenuBarDropdownController.frameTimer
+    var after: (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private(set) var phase = Phase.hidden
+    /// How the sheet is drawn right now.
+    private(set) var pose = MenuBarDropdownMotion.shown
+    private var clickedAwayAt: Date?
+    /// Why the list is going away, while it is.
+    private var leavingReason: CloseReason?
+    /// Goes up with every start and stop of a motion, so that a frame or a deadline
+    /// of an earlier one does nothing.
+    private var motion = 0
+    private var stopFrames: (() -> Void)?
+    /// How many frames the motion under way has drawn. For the log.
+    private var framesDrawn = 0
+    /// Where the panel's window is when the sheet is at rest.
+    private var restingOrigin = CGPoint.zero
+    /// Where along the sheet's top edge it grows from, from its left edge.
+    private(set) var anchorX = MenuBarDropdownView.size.width / 2
 
     init(model: MenuBarDropdownModel = MenuBarDropdownModel()) {
         self.model = model
@@ -307,20 +350,31 @@ final class MenuBarDropdownController: KeyboardPanelController {
         model.environment.close = { [weak self] in
             self?.close(.command)
         }
-        onClose = { [weak self] reason in
-            guard let self else {
-                return
-            }
-            // Closed by its own keys or by the icon: the next click opens it at once.
-            let byTheListItself = reason == .command || reason == .toggledOff
-            self.closedByClickAt = byTheListItself ? nil : self.now()
-            self.model.forget()
+        model.environment.closeAtOnce = { [weak self] in
+            self?.closeAtOnce(.command)
+        }
+        onClose = { [weak self] _ in
+            self?.model.forget()
         }
     }
 
+    // MARK: - Opening and closing
+
     override func toggle() {
-        if !isOpen, let closedByClickAt, now().timeIntervalSince(closedByClickAt) < Self.reopenGuard {
-            self.closedByClickAt = nil
+        if phase == .leaving {
+            // Going away because of a click outside it: this is that same click, on
+            // Cutter's icon. It goes on going. Going away by its own doing, Escape
+            // or the icon, a click on the icon turns it round.
+            if leavingReason != .command, leavingReason != .toggledOff {
+                clickedAwayAt = nil
+                return
+            }
+            leavingReason = nil
+            beginMotion(.entering)
+            return
+        }
+        if !isOpen, let clickedAwayAt, now().timeIntervalSince(clickedAwayAt) < Self.reopenGuard {
+            self.clickedAwayAt = nil
             return
         }
         super.toggle()
@@ -332,55 +386,206 @@ final class MenuBarDropdownController: KeyboardPanelController {
     }
 
     override func present() {
+        // The panel is clear when it is put on screen, in the place every panel
+        // starts from, and is moved to its own before anything of it shows.
+        panel?.alphaValue = 0
         super.present()
-        guard let panel else {
+        let margin = ScreenshotPanelSurface.margin
+        let sheet = MenuBarDropdownView.size
+        let anchor = anchor()
+        restingOrigin = Self.origin(
+            forPanelOfSize: CGSize(width: sheet.width + 2 * margin, height: sheet.height + 2 * margin),
+            margin: margin, under: anchor, on: screens()
+        )
+        anchorX = MenuBarDropdownMotion.anchorX(iconMidX: anchor.midX, sheetMinX: restingOrigin.x + margin, sheetWidth: sheet.width)
+        pose = MenuBarDropdownMotion.enterStart(reduceMotion: reduceMotion())
+        beginMotion(.entering)
+    }
+
+    /// Closing goes by way of going away, which takes a moment. Meanwhile the list is
+    /// still open. A second reason to close in that time changes nothing.
+    override func close(_ reason: CloseReason) {
+        guard isOpen, phase != .leaving else {
             return
         }
-        panel.setFrameOrigin(Self.origin(
-            forPanelOfSize: panel.frame.size, margin: ScreenshotPanelSurface.margin, under: anchor(), on: screens()
-        ))
+        if reason != .command, reason != .toggledOff {
+            clickedAwayAt = now()
+        }
+        // The Mac going to sleep is no time for a flourish.
+        guard reason != .sleep else {
+            closeAtOnce(reason)
+            return
+        }
+        leavingReason = reason
+        beginMotion(.leaving)
     }
 
-    /// The panel the other panels use, with one difference: it may reach up under the
-    /// menu bar. Its window is larger than the sheet by a clear margin all round, and
-    /// the sheet hangs just under the menu bar, so the margin above it lies over the
-    /// bar. AppKit would push such a window down until all of it is below the bar,
-    /// which leaves the sheet hanging a margin's height too low.
-    override func makePanel() -> KeyPanel {
-        let panel = super.makePanel()
-        let hanging = MenuBarDropdownPanel(
-            contentRect: panel.frame, styleMask: panel.styleMask, backing: .buffered, defer: true
-        )
-        hanging.isOpaque = panel.isOpaque
-        hanging.backgroundColor = panel.backgroundColor
-        hanging.hasShadow = panel.hasShadow
-        hanging.isFloatingPanel = panel.isFloatingPanel
-        hanging.level = panel.level
-        hanging.hidesOnDeactivate = panel.hidesOnDeactivate
-        hanging.becomesKeyOnlyIfNeeded = panel.becomesKeyOnlyIfNeeded
-        hanging.isMovableByWindowBackground = panel.isMovableByWindowBackground
-        hanging.isReleasedWhenClosed = panel.isReleasedWhenClosed
-        hanging.animationBehavior = panel.animationBehavior
-        hanging.collectionBehavior = panel.collectionBehavior
-        hanging.delegate = panel.delegate
-        hanging.onCancel = panel.onCancel
-        hanging.onKeyDown = panel.onKeyDown
-        let surface = panel.contentView
-        panel.contentView = nil
-        hanging.contentView = surface
-        return hanging
-    }
-
-    override func makeContent() -> (view: NSView, size: CGSize) {
-        (NSHostingView(rootView: MenuBarDropdownView(model: model)), MenuBarDropdownView.size)
+    /// Closes the list this instant: when what was chosen in it happens in the menu
+    /// bar next, and nothing of the list should be in the way of it.
+    func closeAtOnce(_ reason: CloseReason) {
+        guard isOpen else {
+            return
+        }
+        endMotion()
+        phase = .hidden
+        leavingReason = nil
+        super.close(reason)
+        // Off screen now. Its size and place are put back, so that nothing of the
+        // going-away is on it the next time, and it is left clear until then.
+        pose = MenuBarDropdownMotion.shown
+        apply(pose)
+        panel?.alphaValue = 0
     }
 
     override func handleKey(_ event: NSEvent) -> Bool {
+        // On its way out the list takes its keys and does nothing with them.
+        guard phase != .leaving else {
+            return MenuBarDropdownModel.command(for: event) != nil
+        }
         guard let command = MenuBarDropdownModel.command(for: event) else {
             return false
         }
         model.perform(command)
         return true
+    }
+
+    // MARK: - Coming and going
+
+    /// Starts the list coming in or going away from however it is drawn now.
+    private func beginMotion(_ direction: MenuBarDropdownMotion.Direction) {
+        endMotion()
+        let run = motion
+        let start = pose
+        let reduce = reduceMotion()
+        phase = direction == .entering ? .entering : .leaving
+        framesDrawn = 0
+        apply(pose)
+        var began: TimeInterval?
+        stopFrames = everyFrame { [weak self] time in
+            guard let self, run == self.motion else {
+                return
+            }
+            let first = began ?? time
+            began = first
+            let step = MenuBarDropdownMotion.pose(direction, from: start, elapsed: time - first, reduceMotion: reduce)
+            self.pose = step.pose
+            self.apply(step.pose)
+            self.framesDrawn += 1
+            if step.isDone {
+                self.finishMotion(direction)
+            }
+        }
+        // Should no frame ever come, the list must not stay half-way: invisible with
+        // the keyboard, or visible after it was closed.
+        let longest = max(MenuBarDropdownMotion.enterDuration, MenuBarDropdownMotion.leaveDuration)
+        after(longest + 0.25) { [weak self] in
+            guard let self, run == self.motion else {
+                return
+            }
+            self.finishMotion(direction)
+        }
+    }
+
+    private func finishMotion(_ direction: MenuBarDropdownMotion.Direction) {
+        switch direction {
+        case .entering:
+            endMotion()
+            phase = .shown
+            pose = MenuBarDropdownMotion.shown
+            apply(pose)
+            if let panel {
+                if panel.hasShadow {
+                    panel.invalidateShadow()
+                }
+                // Whether the frames came, and how many: none means it was put
+                // there in one go by the deadline.
+                NSLog("Cutter: %@ came in over %d frame(s)", name, framesDrawn)
+            }
+        case .leaving:
+            closeAtOnce(leavingReason ?? .command)
+        }
+    }
+
+    /// Stops whatever motion is under way where it is.
+    private func endMotion() {
+        motion += 1
+        stopFrames?()
+        stopFrames = nil
+    }
+
+    private func apply(_ pose: MenuBarDropdownMotion.Pose) {
+        if let panel {
+            Self.draw(pose, on: panel, restingAt: restingOrigin, anchorX: anchorX)
+        }
+    }
+
+    /// Draws the sheet the way a pose says. Its fading is the window's own, and so
+    /// is its rising and dropping: the glass goes with the window. Its size is the
+    /// sheet's layer's, about the point on its top edge under the icon. The sheet
+    /// only ever gets smaller than it is, towards that point, so it stays inside the
+    /// clear margin the window keeps around it.
+    static func draw(_ pose: MenuBarDropdownMotion.Pose, on panel: NSPanel, restingAt origin: CGPoint, anchorX: CGFloat) {
+        panel.alphaValue = pose.opacity
+        // To the half point: a whole pixel where a point is two pixels across.
+        panel.setFrameOrigin(CGPoint(x: origin.x, y: origin.y + (pose.lift * 2).rounded() / 2))
+        guard let sheet = (panel.contentView as? ScreenshotPanelSurface)?.sheet, let layer = sheet.layer else {
+            return
+        }
+        let top = sheet.isFlipped ? 0 : sheet.bounds.height
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.transform = transform(
+            scale: pose.scale, about: CGPoint(x: anchorX, y: top), in: sheet.bounds.size, anchorPoint: layer.anchorPoint
+        )
+        CATransaction.commit()
+    }
+
+    /// The transform that sizes a layer about a point of its own, given in the
+    /// layer's coordinates. A layer is sized about its anchor point, so the layer is
+    /// moved to bring the wanted point there, sized, and moved back.
+    static func transform(scale: CGFloat, about point: CGPoint, in size: CGSize, anchorPoint: CGPoint) -> CATransform3D {
+        guard scale != 1 else {
+            return CATransform3DIdentity
+        }
+        let dx = point.x - anchorPoint.x * size.width
+        let dy = point.y - anchorPoint.y * size.height
+        var transform = CATransform3DMakeTranslation(dx, dy, 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        return CATransform3DTranslate(transform, -dx, -dy, 0)
+    }
+
+    /// A timer for the frames, as often as the fastest of a Mac's own displays draws.
+    /// It runs for a third of a second at most, and also while a menu or a drag has
+    /// the run loop.
+    static func frameTimer(_ frame: @escaping (TimeInterval) -> Void) -> () -> Void {
+        let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { _ in
+            frame(CACurrentMediaTime())
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        return { timer.invalidate() }
+    }
+
+    /// The list's panel may reach up under the menu bar. Its window is larger than
+    /// the sheet by a clear margin all round, and the sheet hangs just under the menu
+    /// bar, so the margin above it lies over the bar. AppKit would push an ordinary
+    /// panel down until all of it is below the bar, which leaves the sheet hanging a
+    /// margin's height too low.
+    override func makeBarePanel(contentRect: NSRect) -> KeyPanel {
+        MenuBarDropdownPanel(contentRect: contentRect, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
+    }
+
+    override func makePanel() -> KeyPanel {
+        let panel = super.makePanel()
+        // Clear until it is asked for, so that it is never seen where it is not meant
+        // to be. Its own motion is all the motion there is: the system adds none.
+        panel.alphaValue = 0
+        // The sheet is sized through its layer.
+        (panel.contentView as? ScreenshotPanelSurface)?.sheet.wantsLayer = true
+        return panel
+    }
+
+    override func makeContent() -> (view: NSView, size: CGSize) {
+        (NSHostingView(rootView: MenuBarDropdownView(model: model)), MenuBarDropdownView.size)
     }
 
     /// What the list hangs under: Cutter's icon on the display the pointer is on. Every
