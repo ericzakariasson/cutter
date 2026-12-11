@@ -2,7 +2,8 @@ import Foundation
 
 /// Everything Cutter does on a shortcut: the placements and moves of the focused window,
 /// showing the recent screenshots, opening the emoji picker, showing what was copied,
-/// reading the text of a part of the screen, and capturing a part of it to mark up.
+/// reading the text of a part of the screen, capturing a part of it to mark up, and
+/// showing or hiding the menu bar icons that are kept out of the way.
 ///
 /// To add a placement: add a case, give it a `title`, and return its `UnitRect` from `behavior`.
 /// The settings window, the menu and the shortcut storage pick it up from `allCases`, in
@@ -25,6 +26,7 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
     case clipboardHistory
     case ocrScreenRegion
     case captureAndMarkUp
+    case toggleHiddenMenuBarIcons
 
     public enum Behavior: Equatable, Sendable {
         /// Move and resize the window to this part of its screen's visible area.
@@ -44,6 +46,8 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
         /// Let the user select a part of the screen, save it as a screenshot, and open
         /// it for marking up.
         case captureAndMarkUp
+        /// Show the menu bar icons that are left of Cutter's divider, or hide them again.
+        case toggleHiddenMenuBarIcons
     }
 
     public var title: String {
@@ -66,6 +70,7 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
         case .clipboardHistory: return "Show Clipboard History"
         case .ocrScreenRegion: return "Copy Text from Screen Region"
         case .captureAndMarkUp: return "Capture and Mark Up"
+        case .toggleHiddenMenuBarIcons: return "Toggle Hidden Menu Bar Icons"
         }
     }
 
@@ -88,6 +93,7 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
         case .clipboardHistory: return .showClipboardHistory
         case .ocrScreenRegion: return .copyTextFromScreenRegion
         case .captureAndMarkUp: return .captureAndMarkUp
+        case .toggleHiddenMenuBarIcons: return .toggleHiddenMenuBarIcons
         }
     }
 
@@ -96,10 +102,11 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
     /// that works without, and uses the better one when access is there. The clipboard
     /// history shows without it too; only pasting from it into another app takes it.
     /// The two captures are macOS's own screenshot tool at work, which asks for what
-    /// it needs itself.
+    /// it needs itself. The menu bar icons are hidden by an item of Cutter's own.
     public var needsAccessibility: Bool {
         switch behavior {
-        case .showRecentScreenshots, .showEmojiAndSymbols, .showClipboardHistory, .copyTextFromScreenRegion, .captureAndMarkUp:
+        case .showRecentScreenshots, .showEmojiAndSymbols, .showClipboardHistory, .copyTextFromScreenRegion, .captureAndMarkUp,
+             .toggleHiddenMenuBarIcons:
             return false
         case .place, .moveToDisplay, .toggleFullScreen:
             return true

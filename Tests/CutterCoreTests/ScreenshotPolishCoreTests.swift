@@ -79,8 +79,8 @@ import Testing
 @Suite struct ScreenRegionActionTests {
     private let newActions: [WindowAction] = [.ocrScreenRegion, .captureAndMarkUp]
 
-    @Test func theTwoActionsComeLastAndKeepTheirKeys() {
-        #expect(Array(WindowAction.allCases.suffix(2)) == newActions)
+    @Test func theTwoActionsComeAfterTheOlderOnesAndKeepTheirKeys() {
+        #expect(Array(WindowAction.allCases.suffix(3).prefix(2)) == newActions)
         #expect(WindowAction.ocrScreenRegion.rawValue == "ocrScreenRegion")
         #expect(WindowAction.captureAndMarkUp.rawValue == "captureAndMarkUp")
         #expect(WindowAction.ocrScreenRegion.title == "Copy Text from Screen Region")

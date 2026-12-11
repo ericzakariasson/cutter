@@ -11,6 +11,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var model: AppModel?
     private var settings: SettingsWindowController?
     private var statusMenu: StatusMenuController?
+    private var menuBarCleanup: MenuBarCleanupController?
+    private let menuBarDropdown = MenuBarDropdownController()
+    private var screenObserver: NSObjectProtocol?
+    private var terminationSignal: DispatchSourceSignal?
     private let screenshots = ScreenshotPanelController()
     private let emojiPicker = EmojiPicker()
     private let screenRegions = ScreenRegionActions()
@@ -60,7 +64,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let statusMenu = StatusMenuController(model: model) { [weak settings] in
             settings?.show(activating: true)
         }
+        if model.menuBar.isEnabled {
+            // Before the icon goes in: macOS reads an item's place when it is put in.
+            MenuBarCleanupController.seedPlaces(in: UserDefaults.standard)
+        }
         statusMenu.install()
+        startMenuBarCleanup(model: model, statusMenu: statusMenu, settings: settings)
         self.model = model
         self.settings = settings
         self.statusMenu = statusMenu
@@ -80,6 +89,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // not necessarily launch Cutter by hand (login item).
             settings.show(activating: false)
         }
+    }
+
+    /// Cutter's dividers go into the menu bar after its icon, so that they land left of
+    /// it, and the icons left of them are hidden once macOS has laid everything out.
+    private func startMenuBarCleanup(model: AppModel, statusMenu: StatusMenuController, settings: SettingsWindowController) {
+        var environment = MenuBarCleanupController.Environment()
+        environment.anchorFrame = { [weak statusMenu] in statusMenu?.iconFrame }
+        environment.removeAnchor = { [weak statusMenu] in statusMenu?.remove() }
+        environment.installAnchor = { [weak statusMenu] in statusMenu?.install() }
+        environment.isDropdownOpen = { [menuBarDropdown] in menuBarDropdown.isOpen }
+        environment.isSettingsOpen = { [weak settings] in settings?.isOpen ?? false }
+        environment.notice = { [weak model] notice in model?.menuBarNotice = notice }
+        let cleanup = MenuBarCleanupController(configuration: model.menuBar, environment: environment)
+        menuBarCleanup = cleanup
+
+        model.toggleHiddenMenuBarIcons = { [cleanup] in cleanup.toggle() }
+        // The list of hidden icons under Cutter's icon.
+        menuBarDropdown.anchorFrame = { [weak statusMenu] in statusMenu?.iconFrame }
+        menuBarDropdown.model.environment.hidden = { [cleanup] in cleanup.hiddenExtras(in: $0) }
+        menuBarDropdown.model.environment.isShownInMenuBar = { [cleanup] in
+            cleanup.state == .expanded || cleanup.state == .expandedAll
+        }
+        menuBarDropdown.model.environment.open = { [cleanup] in cleanup.open($0) }
+        menuBarDropdown.model.environment.toggleInMenuBar = { [cleanup] in cleanup.toggle() }
+        model.toggleMenuBarDropdown = { [menuBarDropdown] in menuBarDropdown.toggle() }
+        model.showAllMenuBarIcons = { [cleanup] in cleanup.revealAll() }
+        model.resetMenuBarDividers = { [cleanup] in cleanup.resetDividerPositions() }
+        model.menuOpenDidChange = { [cleanup] isOpen in cleanup.isMenuOpen = isOpen }
+        model.menuBarDidChange = { [cleanup, menuBarDropdown, weak statusMenu] configuration in
+            if !configuration.isEnabled {
+                menuBarDropdown.close(.command)
+            }
+            cleanup.apply(configuration)
+            statusMenu?.updateClickRouting()
+        }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [cleanup] _ in
+            cleanup.screensChanged()
+        }
+        cleanup.start()
+
+        // `kill` ends an app without telling it. Asked this way, Cutter quits as it
+        // does from its menu, and makes its dividers short before it goes.
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler {
+            NSApp.terminate(nil)
+        }
+        source.resume()
+        terminationSignal = source
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        menuBarCleanup?.prepareForTermination()
     }
 
     /// Opening Cutter again while it runs (Finder, Spotlight, `open`) shows its settings.
