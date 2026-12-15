@@ -49,9 +49,18 @@ Move to Previous Display and Move to Next Display send the focused window to ano
 | Copy the text in it | ⌘T | The Copy Text button, or right-click > Copy Text |
 | Move it to the Trash | ⌘⌫ | Right-click > Move to Trash |
 | Show it in Finder | ⌘↩ or ⌘R | The Show in Finder button, or right-click |
-| Use it in another app | | Drag the thumbnail there |
+| Use it in another app | | Drag the thumbnail there; the panel gets out of the way |
 
-The panel has the keyboard while it is open and gives it back when it closes. It closes after opening, copying or showing a screenshot in Finder, after a thumbnail has been dragged out, and whenever your attention goes elsewhere: a click outside it, another app coming forward, or anything else taking the keyboard. It makes way for Markup and comes back when the editing is over. A copied screenshot pastes as a picture where pictures go and as a file in Finder; a copied recording pastes as a file.
+The panel has the keyboard while it is open and gives it back when it closes. It closes after opening, copying or showing a screenshot in Finder, and whenever your attention goes elsewhere: a click outside it, another app coming forward, or anything else taking the keyboard. It makes way for Markup and comes back when the editing is over. A copied screenshot pastes as a picture where pictures go and as a file in Finder; a copied recording pastes as a file.
+
+**Dragging out.** Press a thumbnail and move the pointer a few points, and the screenshot or recording is on a drag. The panel is taken off the screen as soon as macOS has the drag, so that you can drop on whatever lay under it.
+
+- **What is dragged** is the file itself, as a file URL, which is what a drag from Finder carries. It is offered for copying only, so that nothing that takes the drop is given leave to move the screenshot out of the folder macOS saved it in. Holding ⌘ or ⌥ does not change that.
+- **Dropped where it is taken,** the panel stays closed, as after Esc.
+- **Dropped where nothing takes it, or cancelled with Esc,** the panel is back where it was with the dragged screenshot selected. The dragged picture is set not to fly back.
+- **While the drag is on its way the panel is not open.** It holds no keyboard and nothing that closes an open panel applies to it. If you open the panel again with its shortcut during a drag, the end of the drag leaves it alone.
+- **A click or a double click is not a drag,** nor is a press that began beside the thumbnails.
+- **Not yet seen on a screen.** Tests cover where the cells are, what makes a press a drag, and what the panel does at each end of a drag. That macOS keeps a drag going when the window it began in is taken away, which apps take the drop, and what Finder does with a copy dropped on the folder the file is already in, have not been tried.
 
 **Markup.** Double-clicking a screenshot opens it in macOS's own Markup editor, the one behind the screenshot thumbnail, Quick Look and Mail: pen, shapes, arrows, text and crop. Cutter shows the screenshot in a window and Markup opens on it. Done saves the edited picture over the screenshot file, as macOS does when you mark up a screenshot from its thumbnail: same name, same format, same place in the list. There is no copy of the original, so keep one yourself if you may want it back. Cancel leaves the file as it was. Either way the panel comes back afterwards with that screenshot selected, so an edit ends where it began. The window also has an Open in Preview button, where the same tools are in the Markup toolbar. A screen recording cannot be drawn on; double-clicking it opens it in its app, where it can be trimmed.
 

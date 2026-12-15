@@ -252,10 +252,9 @@ struct ScreenshotBrowserView: View {
                         .simultaneousGesture(TapGesture().onEnded {
                             model.selection = index
                         })
-                        .onDrag {
-                            model.dragBegan(at: index)
-                            return NSItemProvider(contentsOf: screenshot.url) ?? NSItemProvider()
-                        }
+                        // Dragging out is AppKit's: the panel has to hear how the drag
+                        // ends. This says where the cell is; see `ScreenshotDragOut`.
+                        .background(ScreenshotCellMarker(screenshot: screenshot))
                         .contextMenu {
                             if !screenshot.isRecording {
                                 Button("Markup") { model.edit(screenshot) }
