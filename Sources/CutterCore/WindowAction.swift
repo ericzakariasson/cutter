@@ -21,7 +21,6 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
     case nextDisplay
     case toggleFullScreen
     case recentScreenshots
-    case emojiBar
     case emojiAndSymbols
     case clipboardHistory
     case ocrScreenRegion
@@ -37,8 +36,6 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
         /// Show the panel with the most recent screenshots.
         case showRecentScreenshots
         /// Show Cutter's semantic emoji search bar.
-        case toggleEmojiBar
-        /// Open the macOS emoji picker (Emoji & Symbols) in the app in front.
         case showEmojiAndSymbols
         /// Show the panel with what was copied lately.
         case showClipboardHistory
@@ -64,9 +61,7 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
         case .nextDisplay: return "Move to Next Display"
         case .toggleFullScreen: return "Toggle Full Screen"
         case .recentScreenshots: return "Show Recent Screenshots"
-        case .emojiBar: return "Emoji Search"
-        // The name macOS gives it in its Input menu; the Edit menu says "Emoji & Symbols".
-        case .emojiAndSymbols: return "Show Emoji & Symbols"
+        case .emojiAndSymbols: return "Emoji Search"
         case .clipboardHistory: return "Show Clipboard History"
         case .ocrScreenRegion: return "Copy Text from Screen Region"
         case .captureAndMarkUp: return "Capture and Mark Up"
@@ -88,7 +83,6 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
         case .nextDisplay: return .moveToDisplay(.next)
         case .toggleFullScreen: return .toggleFullScreen
         case .recentScreenshots: return .showRecentScreenshots
-        case .emojiBar: return .toggleEmojiBar
         case .emojiAndSymbols: return .showEmojiAndSymbols
         case .clipboardHistory: return .showClipboardHistory
         case .ocrScreenRegion: return .copyTextFromScreenRegion
@@ -104,7 +98,7 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
     /// it needs itself.
     public var needsAccessibility: Bool {
         switch behavior {
-        case .showRecentScreenshots, .toggleEmojiBar, .showEmojiAndSymbols, .showClipboardHistory, .copyTextFromScreenRegion, .captureAndMarkUp:
+        case .showRecentScreenshots, .showEmojiAndSymbols, .showClipboardHistory, .copyTextFromScreenRegion, .captureAndMarkUp:
             return false
         case .place, .moveToDisplay, .toggleFullScreen:
             return true

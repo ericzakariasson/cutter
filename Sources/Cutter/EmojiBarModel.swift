@@ -5,8 +5,8 @@ import Foundation
 /// State and keyboard command model for Cutter's custom semantic emoji bar.
 ///
 /// Follows the click-free type-to-search pattern of `ClipboardPanelModel`: there is no
-/// focused `NSTextField`; typing anywhere while the bar is open updates `query` and runs
-/// instant hybrid semantic search.
+/// focused `NSTextField`; typing anywhere while the bar is open updates `query` and filters
+/// `visible` immediately on every keystroke.
 final class EmojiBarModel: ObservableObject {
     enum CategoryTab: Equatable, Hashable, Identifiable {
         case recents
@@ -47,9 +47,6 @@ final class EmojiBarModel: ObservableObject {
         case previousCategory
         case insertSelected
         case copySelected
-        case insertAt(Int)
-        case cycleSkinTone
-        case openSystemPicker
         case type(String)
         case deleteBackward
         case deleteWordBackward
@@ -62,7 +59,6 @@ final class EmojiBarModel: ObservableObject {
         var close: () -> Void = {}
         var insertEmoji: (String) -> Void = { _ in }
         var copyEmoji: (String) -> Void = { _ in }
-        var openSystemPicker: () -> Void = {}
         var canPaste: () -> Bool = { AXIsProcessTrusted() }
     }
 
@@ -168,6 +164,10 @@ final class EmojiBarModel: ObservableObject {
         store.saveSkinTone(tone)
     }
 
+    func cycleSkinTone() {
+        setSkinTone(skinTone.next)
+    }
+
     func insert(_ item: EmojiItem) {
         let rendered = displayedChar(for: item)
         recents = store.recordUsage(of: item.char)
@@ -223,17 +223,6 @@ final class EmojiBarModel: ObservableObject {
             if let item = selectedItem {
                 copy(item)
             }
-        case .insertAt(let oneBased):
-            let index = oneBased - 1
-            if index >= 0, index < visible.count {
-                selectedIndex = index
-                insert(visible[index])
-            }
-        case .cycleSkinTone:
-            setSkinTone(skinTone.next)
-        case .openSystemPicker:
-            environment.close()
-            environment.openSystemPicker()
         case .type(let text):
             appendToQuery(text)
         case .deleteBackward:
@@ -273,6 +262,9 @@ final class EmojiBarModel: ObservableObject {
     // MARK: - Key mapping
 
     func command(for event: NSEvent) -> Command? {
+        guard event.type == .keyDown else {
+            return nil
+        }
         let modifiers = KeyCombo.Modifiers(event.modifierFlags)
         let keyCode = event.keyCode
         let chars = event.charactersIgnoringModifiers?.lowercased()
@@ -286,15 +278,6 @@ final class EmojiBarModel: ObservableObject {
             return .selectAll
         case ([.command], _) where chars == "c":
             return .copySelected
-        case ([.command], _) where chars == "t":
-            return .cycleSkinTone
-        case ([.command], _) where chars == "e":
-            return .openSystemPicker
-        case ([.command], _) where chars.flatMap({ Int($0) }).map({ (1...9).contains($0) }) == true:
-            if let num = chars.flatMap(Int.init) {
-                return .insertAt(num)
-            }
-            return nil
         case ([], KeyCode.returnKey), ([], KeyCode.keypadEnter):
             return .insertSelected
         case ([.option], KeyCode.returnKey), ([.option], KeyCode.keypadEnter):
@@ -311,7 +294,7 @@ final class EmojiBarModel: ObservableObject {
             return .nextCategory
         case ([.shift], KeyCode.tab):
             return .previousCategory
-        case ([], KeyCode.delete), ([.shift], KeyCode.delete):
+        case ([], KeyCode.delete), ([], KeyCode.forwardDelete), ([.shift], KeyCode.delete):
             return .deleteBackward
         case ([.option], KeyCode.delete), ([.command], KeyCode.delete):
             return .deleteWordBackward
@@ -321,7 +304,7 @@ final class EmojiBarModel: ObservableObject {
             break
         }
 
-        // Plain printable characters (including Shift/Option accents) type into the search query
+        // Plain printable characters (including Shift/Option accents) filter live immediately
         guard modifiers.isSubset(of: [.shift, .option]),
               let typed = event.characters,
               Self.isPrintable(typed)
@@ -334,9 +317,10 @@ final class EmojiBarModel: ObservableObject {
     static func isPrintable(_ text: String) -> Bool {
         guard !text.isEmpty else { return false }
         return text.unicodeScalars.allSatisfy { scalar in
-            !CharacterSet.controlCharacters.contains(scalar)
+            scalar.value >= 0x20
                 && scalar.value != 0x7F
-                && !(0xF700...0xF8FF).contains(scalar.value) // AppKit function keys
+                && !(0x80...0x9F).contains(scalar.value)
+                && !(0xF700...0xF8FF).contains(scalar.value)
         }
     }
 

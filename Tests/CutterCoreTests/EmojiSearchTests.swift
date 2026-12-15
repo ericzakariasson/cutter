@@ -47,39 +47,60 @@ import Testing
         #expect(store.loadSkinTone() == .mediumLight)
     }
 
-    @Test func hybridSearchMatchesShortcodesVibesTyposAndCompounds() {
+    @Test func hybridSearchMatchesShortcodesVibesTyposCompoundsAndFiltersTightly() {
         let items = EmojiCatalog.loadBundled()
         let engine = EmojiSearchEngine(items: items)
 
-        let celebrate = engine.search("celebrate", limit: 5).map(\.item.char)
+        let celebrate = engine.search("celebrate", limit: 36).map(\.item.char)
         #expect(celebrate.prefix(3).contains("🎉"))
         #expect(celebrate.prefix(4).contains("🥳"))
 
-        let shipIt = engine.search("ship it", limit: 5).map(\.item.char)
-        #expect(shipIt.first == "🚀" || shipIt.prefix(3).contains("🚀"))
+        let shipIt = engine.search("ship it", limit: 36).map(\.item.char)
+        #expect(shipIt.first == "🚀")
         #expect(shipIt.prefix(4).contains("🚢"))
+        #expect(shipIt.prefix(4).contains("📦"))
+        #expect(shipIt.count <= 15)
 
-        let caffeine = engine.search("caffeine", limit: 5).map(\.item.char)
+        let caffeine = engine.search("caffeine", limit: 36).map(\.item.char)
         #expect(caffeine.first == "☕")
+        #expect(caffeine.count <= 12)
 
-        let typo = engine.search("caffiene", limit: 5).map(\.item.char)
+        let typo = engine.search("caffiene", limit: 36).map(\.item.char)
         #expect(typo.prefix(3).contains("☕"))
 
-        let shortcode = engine.search(":tada:", limit: 5).map(\.item.char)
+        let shortcode = engine.search(":tada:", limit: 36).map(\.item.char)
         #expect(shortcode.first == "🎉")
 
-        let compound = engine.search("brokenhearted", limit: 5).map(\.item.char)
+        let compound = engine.search("brokenhearted", limit: 36).map(\.item.char)
         #expect(compound.prefix(3).contains("💔"))
 
-        let bugFix = engine.search("fixing a bug", limit: 6).map(\.item.char)
+        let bugFix = engine.search("fixing a bug", limit: 36).map(\.item.char)
         #expect(bugFix.contains("🐛") || bugFix.contains("🔧") || bugFix.contains("🛠️"))
 
-        let approved = engine.search("approved", limit: 6).map(\.item.char)
+        let approved = engine.search("approved", limit: 36).map(\.item.char)
         #expect(approved.contains("✅"))
         #expect(approved.contains("👍"))
+
+        // Nonsense query yields a clean empty state instead of padding
+        #expect(engine.search("zxcvbnmqwerty", limit: 36).isEmpty)
     }
 
-    @Test func semanticScoresLiftMatchesWithoutLexicalOverlap() {
+    @Test func genderedVariantsCollapseWhenNeutralCounterpartIsPresent() {
+        let items = EmojiCatalog.loadBundled()
+        let engine = EmojiSearchEngine(items: items)
+
+        let fire = engine.search("fire", limit: 36).map(\.item.char)
+        if fire.contains("🧑‍🚒") {
+            #expect(!fire.contains("👨‍🚒"))
+            #expect(!fire.contains("👩‍🚒"))
+        }
+
+        // Explicitly asking for gender keeps gendered variants
+        let womanFire = engine.search("woman firefighter", limit: 12).map(\.item.char)
+        #expect(womanFire.contains("👩‍🚒"))
+    }
+
+    @Test func semanticScoresLiftMatchesWithoutLexicalOverlapAndRejectWeakNoise() {
         let items = [
             EmojiItem(char: "🎯", name: "bullseye", category: .activities, keywords: ["target"]),
             EmojiItem(char: "🧠", name: "brain", category: .people, keywords: ["smart"]),
@@ -87,31 +108,28 @@ import Testing
         ]
         let engine = EmojiSearchEngine(items: items)
 
-        let matches = engine.search("cognition", limit: 3) { _, _ in
-            [0.05, 0.72, 0.02]
+        let matches = engine.search("cognition", limit: 10) { _, _ in
+            [0.31, 0.72, 0.28]
         }
+        // Only the genuinely strong semantic match survives; weak noise (0.31, 0.28) is filtered out
         #expect(matches.map(\.item.char) == ["🧠"])
     }
 
-    @Test func emojiBarActionDefaultsToCommandShiftEAndNeedsNoAccessibility() throws {
+    @Test func singleEmojiActionDefaultsToControlCommandEAndMigratesSavedBindings() throws {
         let configuration = ShortcutConfiguration()
-        let commandShiftE = KeyCombo(keyCode: KeyCode.e, modifiers: [.command, .shift])
-        #expect(WindowAction.emojiBar.title == "Emoji Search")
-        #expect(WindowAction.emojiBar.rawValue == "emojiBar")
-        #expect(WindowAction.emojiBar.behavior == .toggleEmojiBar)
-        #expect(!WindowAction.emojiBar.needsAccessibility)
-        #expect(!WindowAction.emojiBar.movesBetweenDisplays)
-        #expect(configuration.shortcut(for: .emojiBar) == commandShiftE)
-        #expect(configuration.action(for: commandShiftE) == .emojiBar)
-
-        // Keeping Show Emoji & Symbols on Control-Command-E alongside Emoji Search
         let controlCommandE = KeyCombo(keyCode: KeyCode.e, modifiers: [.control, .command])
+        #expect(WindowAction.emojiAndSymbols.title == "Emoji Search")
+        #expect(WindowAction.emojiAndSymbols.rawValue == "emojiAndSymbols")
+        #expect(WindowAction.emojiAndSymbols.behavior == .showEmojiAndSymbols)
+        #expect(!WindowAction.emojiAndSymbols.needsAccessibility)
+        #expect(!WindowAction.emojiAndSymbols.movesBetweenDisplays)
         #expect(configuration.shortcut(for: .emojiAndSymbols) == controlCommandE)
+        #expect(configuration.action(for: controlCommandE) == .emojiAndSymbols)
+        #expect(configuration.action(for: KeyCombo(keyCode: KeyCode.e, modifiers: [.command, .shift])) == nil)
 
-        // A user who already mapped Cmd+Shift+E elsewhere keeps it there
-        let json = #"{"topLeft":{"combo":{"keyCode":14,"modifiers":12}}}"#
+        // Existing saved overrides under emojiAndSymbols still apply
+        let json = #"{"emojiAndSymbols":{"combo":{"keyCode":14,"modifiers":12}}}"#
         let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: Data(json.utf8))
-        #expect(decoded.shortcut(for: .topLeft) == commandShiftE)
-        #expect(decoded.shortcut(for: .emojiBar) == nil)
+        #expect(decoded.shortcut(for: .emojiAndSymbols) == KeyCombo(keyCode: KeyCode.e, modifiers: [.command, .shift]))
     }
 }

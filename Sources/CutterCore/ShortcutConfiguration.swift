@@ -27,7 +27,6 @@ public struct ShortcutConfiguration: Codable, Equatable, Sendable {
         .previousDisplay: KeyCombo(keyCode: KeyCode.upArrow, modifiers: defaultModifiers),
         .nextDisplay: KeyCombo(keyCode: KeyCode.downArrow, modifiers: defaultModifiers),
         .recentScreenshots: KeyCombo(keyCode: KeyCode.s, modifiers: defaultModifiers),
-        .emojiBar: KeyCombo(keyCode: KeyCode.e, modifiers: [.command, .shift]),
         .emojiAndSymbols: KeyCombo(keyCode: KeyCode.e, modifiers: defaultModifiers),
         .clipboardHistory: KeyCombo(keyCode: KeyCode.v, modifiers: defaultModifiers),
     ]

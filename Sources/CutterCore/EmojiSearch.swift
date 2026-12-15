@@ -2,7 +2,7 @@ import Foundation
 
 /// Hybrid emoji search combining pre-tokenized lexical, shortcode, CLDR keyword, vibe-tag,
 /// prefix, edit-distance typo, and compound-word matching with pluggable semantic vector
-/// similarity scores and commonality tie-breaking.
+/// similarity scores, relevance cutoffs, gendered-variant collapsing, and commonality tie-breaking.
 ///
 /// Pure Swift with no AppKit or NaturalLanguage dependency so ranking logic is fully
 /// unit-tested in `CutterCoreTests`.
@@ -26,6 +26,10 @@ public final class EmojiSearchEngine: @unchecked Sendable {
         "is", "it", "face", "person", "button", "sign",
     ]
 
+    private static let genderQueryWords: Set<String> = [
+        "man", "men", "woman", "women", "male", "female", "boy", "girl", "guy", "lady", "beard",
+    ]
+
     public let items: [EmojiItem]
     public let itemsByChar: [String: EmojiItem]
     public let itemsByCategory: [EmojiCategory: [EmojiItem]]
@@ -38,6 +42,7 @@ public final class EmojiSearchEngine: @unchecked Sendable {
         let vibesLower: [String]
         let primaryTokens: Set<String>
         let vibeTokens: Set<String>
+        let neutralBaseChar: String?
     }
 
     private let prepared: [PreparedItem]
@@ -89,7 +94,8 @@ public final class EmojiSearchEngine: @unchecked Sendable {
                 keywordsLower: kwL,
                 vibesLower: vbL,
                 primaryTokens: primaryToks,
-                vibeTokens: vibeToks
+                vibeTokens: vibeToks,
+                neutralBaseChar: Self.neutralCounterpart(of: item.char)
             ))
         }
 
@@ -120,7 +126,8 @@ public final class EmojiSearchEngine: @unchecked Sendable {
             .map(String.init)
     }
 
-    /// Searches emojis matching `query`. Returns up to `limit` matches sorted best-first.
+    /// Searches emojis matching `query` with strict relevance filtering so results narrow
+    /// cleanly as each character is typed and never pad the grid with weak noise.
     public func search(
         _ query: String,
         limit: Int = 36,
@@ -135,55 +142,62 @@ public final class EmojiSearchEngine: @unchecked Sendable {
         }
 
         let clean = trimmed.replacingOccurrences(of: ":", with: "")
+        guard !clean.isEmpty else {
+            return []
+        }
         let underscored = clean.replacingOccurrences(of: " ", with: "_")
         let rawTokens = Self.tokenize(trimmed)
         let contentTokens = rawTokens.filter { !Self.stopWords.contains($0) }
         let activeTokens = contentTokens.isEmpty ? rawTokens : contentTokens
+        let isSingleChar = clean.count == 1
+        let isMultiWord = clean.contains(" ")
+        let queryMentionsGender = rawTokens.contains { Self.genderQueryWords.contains($0) }
 
         let count = items.count
         var lexicalScores = [Float](repeating: 0, count: count)
         var tokenHits = [Float](repeating: 0, count: count)
 
-        for token in activeTokens {
-            let tokenBytes = Array(token.utf8)
-            var foundDirect = false
+        if !isSingleChar {
+            for token in activeTokens {
+                let tokenBytes = Array(token.utf8)
+                var foundDirect = false
 
-            if let exactIdx = vocabIndexByString[token] {
-                foundDirect = true
-                for ei in vocabToEmojiIndices[exactIdx] {
-                    let weight: Float = prepared[ei].primaryTokens.contains(token) ? 1.0 : 0.92
-                    tokenHits[ei] += weight
-                }
-            }
-
-            if token.count >= 2 {
-                for (vi, vocab) in vocabStrings.enumerated() where vocab != token && vocab.hasPrefix(token) {
+                if let exactIdx = vocabIndexByString[token] {
                     foundDirect = true
-                    let prefixWeight: Float = token.count >= 3 ? 0.76 : 0.62
-                    for ei in vocabToEmojiIndices[vi] {
-                        tokenHits[ei] += prefixWeight
+                    for ei in vocabToEmojiIndices[exactIdx] {
+                        let weight: Float = prepared[ei].primaryTokens.contains(token) ? 1.0 : 0.92
+                        tokenHits[ei] += weight
                     }
                 }
-            }
 
-            // Typo tolerance (edit distance <= 1) and compound-word fallback when no direct hit
-            if !foundDirect && token.count >= 4 {
-                var foundTypo = false
-                for (vi, vb) in vocabBytes.enumerated() {
-                    if Self.editDistanceAtMostOne(tokenBytes, vb) {
-                        foundTypo = true
+                if token.count >= 2 {
+                    for (vi, vocab) in vocabStrings.enumerated() where vocab != token && vocab.hasPrefix(token) {
+                        foundDirect = true
+                        let prefixWeight: Float = token.count >= 3 ? 0.78 : 0.64
                         for ei in vocabToEmojiIndices[vi] {
-                            tokenHits[ei] += 0.68
+                            tokenHits[ei] += prefixWeight
                         }
                     }
                 }
-                // Compound / subword fallback (e.g. "cashflow" -> "cash", "brokenhearted" -> "broken"+"heart", "oopsie" -> "oops")
-                if !foundTypo && token.count >= 5 {
-                    for (vi, vocab) in vocabStrings.enumerated() where vocab.count >= 4 && vocab.count < token.count && token.contains(vocab) {
-                        let coverage = Float(vocab.count) / Float(token.count)
-                        let subWeight: Float = 0.45 + 0.30 * coverage
-                        for ei in vocabToEmojiIndices[vi] {
-                            tokenHits[ei] += subWeight
+
+                // Typo tolerance (edit distance <= 1) and compound fallback when no direct hit
+                if !foundDirect && token.count >= 4 {
+                    var foundTypo = false
+                    for (vi, vb) in vocabBytes.enumerated() {
+                        if Self.editDistanceAtMostOne(tokenBytes, vb) {
+                            foundTypo = true
+                            for ei in vocabToEmojiIndices[vi] {
+                                tokenHits[ei] += 0.68
+                            }
+                        }
+                    }
+                    if !foundTypo && token.count >= 5 {
+                        for (vi, vocab) in vocabStrings.enumerated() where vocab.count >= 4 && vocab.count < token.count && token.contains(vocab) {
+                            let coverage = Float(vocab.count) / Float(token.count)
+                            let subWeight: Float = 0.45 + 0.30 * coverage
+                            for ei in vocabToEmojiIndices[vi] {
+                                tokenHits[ei] += subWeight
+                            }
                         }
                     }
                 }
@@ -191,64 +205,86 @@ public final class EmojiSearchEngine: @unchecked Sendable {
         }
 
         let invTokens: Float = activeTokens.isEmpty ? 0 : 1.0 / Float(activeTokens.count)
-        let isMultiWord = clean.contains(" ")
+        var bestLex: Float = 0
 
         for i in 0..<count {
             let p = prepared[i]
             var lex: Float = 0
 
-            if p.nameLower == clean || p.shortcodesLower.contains(clean) || p.shortcodesLower.contains(underscored) {
-                lex = 1.00
-            } else if isMultiWord, let idx = p.vibesLower.firstIndex(of: clean) {
-                // Multi-word colloquial phrases (e.g. "ship it", "mind blown", "friday vibes")
-                lex = 0.98 - Float(min(idx, 5)) * 0.04
-            } else if p.keywordsLower.contains(clean) {
-                lex = 0.94
-            } else if let idx = p.vibesLower.firstIndex(of: clean) {
-                // Primary vibe tags get a clear advantage over secondary tags and incidental token hits
-                lex = 0.93 - Float(min(idx, 5)) * 0.03
-            } else if p.nameLower.hasPrefix(clean) || p.shortcodesLower.contains(where: { $0.hasPrefix(clean) || $0.hasPrefix(underscored) }) {
-                lex = 0.84
-            } else if p.keywordsLower.contains(where: { $0.hasPrefix(clean) && (isMultiWord || !$0.contains(" ")) }) {
-                lex = 0.77
-            } else if let idx = p.vibesLower.firstIndex(where: { $0.hasPrefix(clean) && (isMultiWord || !$0.contains(" ")) }) {
-                lex = 0.75 - Float(min(idx, 5)) * 0.01
-            } else if isMultiWord && (p.nameLower.contains(clean) || p.keywordsLower.contains(where: { $0.contains(clean) }) || p.vibesLower.contains(where: { $0.contains(clean) })) {
-                lex = 0.82
+            if isSingleChar {
+                // Single-letter queries match clean leading prefixes only (no noisy 1-letter word vectors)
+                if p.nameLower.hasPrefix(clean) || p.shortcodesLower.contains(where: { $0.hasPrefix(clean) }) {
+                    lex = 0.85
+                } else if p.keywordsLower.contains(where: { $0.hasPrefix(clean) }) || p.vibesLower.contains(where: { $0.hasPrefix(clean) }) {
+                    lex = 0.70
+                }
+            } else {
+                if p.nameLower == clean || p.shortcodesLower.contains(clean) || p.shortcodesLower.contains(underscored) {
+                    lex = 1.00
+                } else if isMultiWord, let idx = p.vibesLower.firstIndex(of: clean) {
+                    lex = 0.98 - Float(min(idx, 5)) * 0.04
+                } else if p.keywordsLower.contains(clean) {
+                    lex = 0.94
+                } else if let idx = p.vibesLower.firstIndex(of: clean) {
+                    lex = 0.93 - Float(min(idx, 5)) * 0.03
+                } else if p.nameLower.hasPrefix(clean) || p.shortcodesLower.contains(where: { $0.hasPrefix(clean) || $0.hasPrefix(underscored) }) {
+                    lex = 0.84
+                } else if p.keywordsLower.contains(where: { $0.hasPrefix(clean) && (isMultiWord || !$0.contains(" ")) }) {
+                    lex = 0.77
+                } else if let idx = p.vibesLower.firstIndex(where: { $0.hasPrefix(clean) && (isMultiWord || !$0.contains(" ")) }) {
+                    lex = 0.75 - Float(min(idx, 5)) * 0.01
+                } else if isMultiWord && (p.nameLower.contains(clean) || p.keywordsLower.contains(where: { $0.contains(clean) }) || p.vibesLower.contains(where: { $0.contains(clean) })) {
+                    lex = 0.82
+                }
+
+                if tokenHits[i] > 0 {
+                    let ratio = min(1.0, tokenHits[i] * invTokens)
+                    lex = max(lex, 0.28 + 0.48 * ratio)
+                }
             }
 
-            if tokenHits[i] > 0 {
-                let ratio = min(1.0, tokenHits[i] * invTokens)
-                lex = max(lex, 0.28 + 0.48 * ratio)
+            if lex > bestLex {
+                bestLex = lex
             }
             lexicalScores[i] = lex
         }
 
-        let semanticScores = semanticScorer?(trimmed, activeTokens)
+        // Skip semantic vector scoring for 1-letter queries where word vectors are noise
+        let semanticScores = isSingleChar ? nil : semanticScorer?(trimmed, activeTokens)
         let hasSemantic = semanticScores?.count == count
 
-        var candidates: [(index: Int, score: Float)] = []
-        candidates.reserveCapacity(min(count, 128))
+        // Strict relevance thresholds:
+        // - When strong lexical hits exist, only pull in very strong semantic neighbors (>= 0.56)
+        // - When searching an unseen semantic term (no strong lexical hits), require >= 0.44
+        let hasStrongLexical = bestLex >= 0.80
+        let semanticOnlyFloor: Float = hasStrongLexical ? 0.56 : 0.44
 
-        // Minimum semantic threshold prevents unrelated noise when a query has no matches
-        let semanticFloor: Float = 0.27
+        var candidates: [(index: Int, score: Float, lex: Float, sem: Float)] = []
+        candidates.reserveCapacity(min(count, 64))
 
         for i in 0..<count {
             let lex = lexicalScores[i]
             let semRaw: Float = hasSemantic ? max(0, semanticScores![i]) : 0
-            let sem: Float = semRaw >= semanticFloor ? semRaw : 0
 
-            guard lex > 0 || sem > 0 else {
+            if lex == 0 && semRaw < semanticOnlyFloor {
+                continue
+            }
+            // Drop weak partial single-token overlaps on multi-word queries that already have exact phrase hits
+            if hasStrongLexical && lex > 0 && lex < 0.55 && semRaw < 0.42 {
                 continue
             }
 
-            var total = lex * 1.25 + sem * 0.85
-            // Gentle commonality tie-breaker so iconic emojis lead close matches
+            let semBoost: Float = semRaw >= 0.30 ? semRaw : 0
+            var total = lex * 1.25 + semBoost * 0.85
             total += Float(items[i].popularityTier) * 0.055
             if recentChars.contains(items[i].char) {
                 total += 0.03
             }
-            candidates.append((i, total))
+            candidates.append((i, total, lex, semRaw))
+        }
+
+        guard !candidates.isEmpty else {
+            return []
         }
 
         candidates.sort { lhs, rhs in
@@ -258,7 +294,72 @@ public final class EmojiSearchEngine: @unchecked Sendable {
             return lhs.index < rhs.index
         }
 
-        return candidates.prefix(limit).map { Match(item: items[$0.index], score: $0.score) }
+        let topScore = candidates[0].score
+        // Relative quality cutoff prevents padding the grid with weak tail matches
+        let relativeCutoff: Float = hasStrongLexical ? (topScore * 0.58) : (topScore * 0.78)
+        let effectiveLimit = hasStrongLexical ? limit : min(limit, 12)
+
+        var results: [Match] = []
+        results.reserveCapacity(min(candidates.count, effectiveLimit))
+        var includedChars: Set<String> = []
+
+        for candidate in candidates {
+            if results.count >= effectiveLimit {
+                break
+            }
+            // Keep direct strong lexical matches (>= 0.74) even when the #1 match has a huge exact-match bonus,
+            // while filtering weak tail noise cleanly by relative score.
+            if candidate.score < relativeCutoff && candidate.lex < 0.74 {
+                continue
+            }
+
+            let item = items[candidate.index]
+            if !queryMentionsGender, let neutral = prepared[candidate.index].neutralBaseChar, includedChars.contains(neutral) {
+                continue
+            }
+            includedChars.insert(item.char)
+            results.append(Match(item: item, score: candidate.score))
+        }
+
+        return results
+    }
+
+    /// Returns the gender-neutral base emoji for gendered ZWJ variants (`man X` / `woman X` / `X‍♂️` / `X‍♀️`),
+    /// so search results do not repeat three near-identical variants unless the query asks for gender.
+    public static func neutralCounterpart(of char: String) -> String? {
+        let scalars = Array(char.unicodeScalars)
+        let zwj = UnicodeScalar(0x200D)!
+        let vs16 = UnicodeScalar(0xFE0F)!
+        let male = UnicodeScalar(0x2642)!
+        let female = UnicodeScalar(0x2640)!
+        let man = UnicodeScalar(0x1F468)!
+        let woman = UnicodeScalar(0x1F469)!
+        let person = UnicodeScalar(0x1F9D1)!
+
+        guard scalars.contains(zwj) else {
+            return nil
+        }
+
+        // Pattern 1: <base> + ZWJ + ♂/♀ (+ optional VS16) -> <base>
+        if let zwjIdx = scalars.lastIndex(of: zwj), zwjIdx + 1 < scalars.count {
+            let gender = scalars[zwjIdx + 1]
+            if gender == male || gender == female {
+                let tailValid = (zwjIdx + 2 == scalars.count) || (zwjIdx + 2 == scalars.count - 1 && scalars[zwjIdx + 2] == vs16)
+                if tailValid, zwjIdx > 0 {
+                    let base = String(String.UnicodeScalarView(scalars[0..<zwjIdx]))
+                    return base
+                }
+            }
+        }
+
+        // Pattern 2: 👨/👩 + ZWJ + <role> -> 🧑 + ZWJ + <role>
+        if scalars.count >= 3, (scalars[0] == man || scalars[0] == woman), scalars[1] == zwj {
+            var replaced = scalars
+            replaced[0] = person
+            return String(String.UnicodeScalarView(replaced))
+        }
+
+        return nil
     }
 
     /// True if ASCII/UTF-8 byte sequences `a` and `b` are within Damerau-Levenshtein distance 1.

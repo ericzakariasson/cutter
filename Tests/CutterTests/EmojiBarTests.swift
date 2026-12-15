@@ -33,8 +33,7 @@ private func emojiKeyEvent(
         model: EmojiBarModel,
         inserted: () -> [String],
         copied: () -> [String],
-        closed: () -> Int,
-        openedSystem: () -> Int
+        closed: () -> Int
     ) {
         let items = EmojiCatalog.loadBundled()
         let engine = EmojiSearchEngine(items: items)
@@ -43,32 +42,37 @@ private func emojiKeyEvent(
         var insertedList: [String] = []
         var copiedList: [String] = []
         var closeCount = 0
-        var systemPickerCount = 0
 
         var env = EmojiBarModel.Environment()
         env.close = { closeCount += 1 }
         env.insertEmoji = { insertedList.append($0) }
         env.copyEmoji = { copiedList.append($0) }
-        env.openSystemPicker = { systemPickerCount += 1 }
         env.canPaste = { canPaste }
 
         let model = EmojiBarModel(engine: engine, store: store, semanticScorer: semanticScorer, environment: env)
-        return (model, { insertedList }, { copiedList }, { closeCount }, { systemPickerCount })
+        return (model, { insertedList }, { copiedList }, { closeCount })
     }
 
-    @Test func typingSearchesAndEscapeClearsBeforeClosing() {
-        let (model, _, _, closed, _) = makeModel()
+    @Test func typingFiltersLiveAndEscapeClearsBeforeClosing() {
+        let (model, _, _, closed) = makeModel()
         model.prepare()
         #expect(!model.isSearching)
-        #expect(!model.visible.isEmpty)
+        #expect(model.visible.count == 54)
 
         model.perform(.type("mind blown"))
         #expect(model.query == "mind blown")
         #expect(model.visible.first?.char == "🤯")
+        #expect(model.visible.count < 12)
+
+        // Nonsense query narrows all the way to empty state
+        model.perform(.selectAll)
+        model.perform(.type("zxcvbnm"))
+        #expect(model.visible.isEmpty)
 
         // First Escape clears the query
         model.perform(.escape)
         #expect(model.query.isEmpty)
+        #expect(!model.visible.isEmpty)
         #expect(closed() == 0)
 
         // Second Escape closes the bar
@@ -76,12 +80,11 @@ private func emojiKeyEvent(
         #expect(closed() == 1)
     }
 
-    @Test func returnInsertsOptionReturnCopiesAndCmd1Through9QuickPick() {
-        let (model, inserted, copied, closed, _) = makeModel()
+    @Test func returnInsertsAndOptionReturnOrCmdCCopies() {
+        let (model, inserted, copied, closed) = makeModel()
         model.prepare()
         model.perform(.type("ship it"))
         let first = model.visible[0].char
-        let second = model.visible[1].char
 
         model.perform(.insertSelected)
         #expect(inserted() == [first])
@@ -91,47 +94,73 @@ private func emojiKeyEvent(
         model.perform(.copySelected)
         #expect(copied() == [first])
         #expect(closed() == 2)
-
-        model.perform(.insertAt(2))
-        #expect(inserted().last == second)
-        #expect(model.recents.first == second)
     }
 
-    @Test func skinToneAppliesToInsertedEmojiAndCmdEOpensSystemPicker() {
-        let (model, inserted, _, closed, openedSystem) = makeModel()
+    @Test func skinToneButtonCyclesAndAppliesToInsertedEmoji() {
+        let (model, inserted, _, closed) = makeModel()
         model.prepare()
         model.perform(.type("thumbs up"))
         #expect(model.visible.first?.char == "👍")
 
-        model.perform(.cycleSkinTone)
+        model.cycleSkinTone()
         #expect(model.skinTone == .light)
         model.perform(.insertSelected)
         #expect(inserted() == ["👍🏻"])
+        #expect(closed() == 1)
         // Recents store base char so skin tone remains dynamic
         #expect(model.recents.first == "👍")
-
-        model.perform(.openSystemPicker)
-        #expect(openedSystem() == 1)
-        #expect(closed() == 2)
     }
 
-    @Test func keyEventsMapToExpectedCommands() {
-        let (model, _, _, _, _) = makeModel()
+    @Test func keyEventsMapOnlyToSimpleExpectedCommands() {
+        let (model, _, _, _) = makeModel()
         model.prepare()
 
         #expect(model.command(for: emojiKeyEvent(KeyCode.escape)) == .escape)
         #expect(model.command(for: emojiKeyEvent(KeyCode.returnKey)) == .insertSelected)
         #expect(model.command(for: emojiKeyEvent(KeyCode.returnKey, modifiers: [.option])) == .copySelected)
-        #expect(model.command(for: emojiKeyEvent(14, characters: "e", modifiers: [.command])) == .openSystemPicker)
-        #expect(model.command(for: emojiKeyEvent(17, characters: "t", modifiers: [.command])) == .cycleSkinTone)
-        #expect(model.command(for: emojiKeyEvent(18, characters: "1", modifiers: [.command])) == .insertAt(1))
+        #expect(model.command(for: emojiKeyEvent(8, characters: "c", modifiers: [.command])) == .copySelected)
         #expect(model.command(for: emojiKeyEvent(0, characters: "a", modifiers: [.command])) == .selectAll)
+        #expect(model.command(for: emojiKeyEvent(13, characters: "w", modifiers: [.command])) == .close)
         #expect(model.command(for: emojiKeyEvent(KeyCode.tab)) == .nextCategory)
         #expect(model.command(for: emojiKeyEvent(KeyCode.tab, modifiers: [.shift])) == .previousCategory)
         #expect(model.command(for: emojiKeyEvent(KeyCode.space, characters: " ")) == nil)
 
+        // Extra bar shortcuts removed: Cmd+E, Cmd+T, Cmd+1..9 are no-ops
+        #expect(model.command(for: emojiKeyEvent(14, characters: "e", modifiers: [.command])) == nil)
+        #expect(model.command(for: emojiKeyEvent(17, characters: "t", modifiers: [.command])) == nil)
+        #expect(model.command(for: emojiKeyEvent(18, characters: "1", modifiers: [.command])) == nil)
+
         model.perform(.type("ship"))
         #expect(model.command(for: emojiKeyEvent(KeyCode.space, characters: " ")) == .type(" "))
+    }
+
+    @Test func keyPanelRoutesTypedCharactersImmediatelyIntoLiveFilter() {
+        let store = EmojiRecentsStore(storage: InMemoryEmojiStorage())
+        let controller = EmojiBarController(store: store)
+        controller.listensToTheSystem = false
+        controller.putsThePanelOnScreen = false
+
+        let panel = controller.makePanel()
+        panel.holdsKeyboardOverride = true
+        controller.open()
+        #expect(controller.isOpen)
+
+        for ch in ["r", "o", "c", "k", "e", "t"] {
+            panel.sendEvent(emojiKeyEvent(0, characters: ch))
+        }
+        #expect(controller.model.query == "rocket")
+        #expect(controller.model.visible.first?.char == "🚀")
+        #expect(controller.model.visible.count <= 6)
+
+        panel.sendEvent(emojiKeyEvent(KeyCode.delete))
+        #expect(controller.model.query == "rocke")
+
+        panel.sendEvent(emojiKeyEvent(KeyCode.escape))
+        #expect(controller.model.query.isEmpty)
+        #expect(controller.isOpen)
+
+        panel.sendEvent(emojiKeyEvent(KeyCode.escape))
+        #expect(!controller.isOpen)
     }
 
     @Test func inserterWritesTransientPasteboardAndRestoresWhenAllowed() {
@@ -157,18 +186,15 @@ private func emojiKeyEvent(
         let inserter = EmojiInserter(environment: env)
         inserter.insert("🚀")
 
-        // Immediately holds emoji with transient + auto-generated markers
         #expect(pasteboard.string(forType: .string) == "🚀")
         let types = (pasteboard.pasteboardItems?.first?.types ?? []).map(\.rawValue)
         #expect(ClipboardRules.mark(in: types) == .transient)
         #expect(notedCounts.count == 1)
 
-        // Fire paste delay
         #expect(delayed.count == 1)
         delayed.removeFirst().1()
         #expect(pasted == 1)
 
-        // Fire restore delay -> original clipboard restored cleanly
         #expect(delayed.count == 1)
         delayed.removeFirst().1()
         #expect(pasteboard.string(forType: .string) == "original clipboard value")
@@ -200,11 +226,10 @@ private func emojiKeyEvent(
         #expect(delayed.count == 1)
         delayed.removeFirst().1()
         #expect(pasted == 1)
-        // No restore scheduled because snapshot was skipped
         #expect(delayed.isEmpty)
     }
 
-    @Test func semanticIndexReturnsRelevantMatchesForSemanticQueries() {
+    @Test func semanticIndexReturnsTightFilteredMatchesForSemanticQueries() {
         let items = EmojiCatalog.loadBundled()
         let engine = EmojiSearchEngine(items: items)
         let semanticIndex = EmojiSemanticIndex()
@@ -215,20 +240,26 @@ private func emojiKeyEvent(
             semanticIndex.score(query: q, activeTokens: tokens)
         }
 
-        let mindBlown = engine.search("mind blown", limit: 5, semanticScorer: scorer).map(\.item.char)
+        let mindBlown = engine.search("mind blown", limit: 36, semanticScorer: scorer).map(\.item.char)
         #expect(mindBlown.first == "🤯")
+        #expect(mindBlown.count <= 12)
 
-        let shipIt = engine.search("ship it", limit: 5, semanticScorer: scorer).map(\.item.char)
-        #expect(shipIt.prefix(3).contains("🚀"))
+        let shipIt = engine.search("ship it", limit: 36, semanticScorer: scorer).map(\.item.char)
+        #expect(shipIt.first == "🚀")
+        #expect(shipIt.count <= 15)
 
-        let fixingBug = engine.search("fixing a bug", limit: 6, semanticScorer: scorer).map(\.item.char)
+        let fixingBug = engine.search("fixing a bug", limit: 36, semanticScorer: scorer).map(\.item.char)
         #expect(fixingBug.contains("🐛") || fixingBug.contains("🔧") || fixingBug.contains("🛠️"))
+        #expect(fixingBug.count <= 18)
 
-        let caffeine = engine.search("caffeine", limit: 5, semanticScorer: scorer).map(\.item.char)
+        let caffeine = engine.search("caffeine", limit: 36, semanticScorer: scorer).map(\.item.char)
         #expect(caffeine.first == "☕")
+        #expect(caffeine.count <= 12)
 
-        // Unseen query with no direct keyword in CLDR or vibes
-        let celebratory = engine.search("celebratory", limit: 8, semanticScorer: scorer).map(\.item.char)
+        let celebratory = engine.search("celebratory", limit: 36, semanticScorer: scorer).map(\.item.char)
         #expect(celebratory.contains("🥳") || celebratory.contains("🎉") || celebratory.contains("🥂"))
+        #expect(celebratory.count <= 12)
+
+        #expect(engine.search("zxcvbnmqwerty", limit: 36, semanticScorer: scorer).isEmpty)
     }
 }

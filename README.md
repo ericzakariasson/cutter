@@ -17,8 +17,7 @@ The animation is drawn by `./scripts/make-demo.sh` from the app's own placement 
 | Top Left, Top Right, Bottom Left, Bottom Right | none |
 | Toggle Full Screen (native) | none |
 | Show Recent Screenshots | ⌃⌘S |
-| Emoji Search (semantic emoji bar, local and instant) | ⇧⌘E |
-| Show Emoji & Symbols (the macOS emoji picker, in the app you are typing in) | ⌃⌘E |
+| Emoji Search (semantic emoji bar, local and instant) | ⌃⌘E |
 | Show Clipboard History (what you copied lately, to paste again) | ⌃⌘V |
 | Copy Text from Screen Region (select a part of the screen; the text in it is copied) | none |
 | Capture and Mark Up (select a part of the screen; it is saved as a screenshot and opens in Markup) | none |
@@ -88,33 +87,21 @@ Two actions begin with macOS's own selection, the crosshair of ⇧⌘4: drag ove
 
 ## Emoji search
 
-⇧⌘E, or Emoji Search in the menu, opens a compact Liquid Glass bar centered in the upper-middle of the display under your pointer. Type immediately to search emojis by name, shortcode, keyword, typo, or vibe (for example `"ship it"`, `"mind blown"`, `"fixing a bug"`, `"caffeine"`). Everything runs locally on your Mac with zero network calls.
+⌃⌘E, or Emoji Search in the menu, opens a Liquid Glass bar centered in the upper-middle of the display under your pointer. Type immediately to filter emojis by name, shortcode, keyword, typo, or vibe (for example `"ship it"`, `"mind blown"`, `"fixing a bug"`, `"caffeine"`). Everything runs locally on your Mac with zero network calls.
 
 | In the bar | Keyboard | Mouse |
 | --- | --- | --- |
-| Search emojis | Type | |
+| Filter emojis live | Type | |
 | Move selection | ← → ↑ ↓ | |
 | Insert into the app in front | ↩ | Click an emoji |
-| Insert one of the first nine results | ⌘1 to ⌘9 | |
 | Copy without pasting | ⌥↩ or ⌘C | Right-click > Copy |
-| Cycle skin tone | ⌘T | Click the tone button, or right-click |
+| Choose skin tone | | Click the tone button, or right-click |
 | Switch category (when search is empty) | Tab, ⇧Tab | Click a category icon |
-| Open macOS Emoji & Symbols | ⌘E | Click the smiley button |
-| Clear search or close | Esc, ⌘W, or ⇧⌘E again | Click anywhere else |
+| Clear search or close | Esc, ⌘W, or ⌃⌘E again | Click anywhere else |
 
-- **How search works.** Cutter bundles a compact Unicode 16.0 CLDR emoji catalog (`scripts/generate-emoji-catalog.py`, Unicode-3.0 and MIT data) with shortcodes and everyday vibe tags, combined with Apple's built-in English `NLEmbedding` word vectors accelerated via `vDSP`. Queries run in under a millisecond with no external APIs or downloads.
+- **How search works.** Cutter bundles a compact Unicode 16.0 CLDR emoji catalog (`scripts/generate-emoji-catalog.py`, Unicode-3.0 and MIT data) with shortcodes and everyday vibe tags, combined with Apple's built-in English `NLEmbedding` word vectors accelerated via `vDSP`. Strict relevance filtering narrows results cleanly as you type and collapses duplicate gendered variants unless gender is requested.
 - **Insertion and clipboard hygiene.** Choosing an emoji writes it to the pasteboard marked transient (`org.nspasteboard.TransientType`) so clipboard managers ignore it, pastes into the frontmost app after the bar closes, and restores your previous clipboard automatically when Cutter has Clipboard Access. Without Accessibility access, pressing ↩ copies the emoji cleanly to the clipboard.
 - **Recents and skin tones.** Recently used emojis and your preferred Fitzpatrick skin tone are saved in standard user defaults.
-
-## Emoji picker
-
-⌃⌘E, or Show Emoji & Symbols in the menu, opens the macOS emoji picker in the app in front. What you pick is typed where your insertion point is in that app, as if you had chosen Edit > Emoji & Symbols there.
-
-- **How it opens.** Cutter presses the app's own Emoji & Symbols menu item, which it finds by the mark macOS puts on that item in every app. It does not depend on the keys macOS has given the picker on your Mac (⌃⌘Space on some, the Globe key and E on others) or on the language of the menus.
-- **Apps without that menu item.** A few apps have none. There Cutter asks macOS for the picker the way the Input menu's Show Emoji & Symbols does. It may come up as the larger Character Viewer window instead of the small picker at the insertion point.
-- **Last resort.** If neither works, Cutter sends ⌃⌘Space.
-- **Where it does nothing useful.** With no text field active, the picker has nowhere to type. In an app that offers the picker in neither way, nothing opens; Cutter's log says which way was tried.
-- **Permission.** Pressing another app's menu item uses the Accessibility access Cutter already has. Without that access the shortcut still works, through the Input menu's way.
 
 ## Clipboard history
 
@@ -257,7 +244,7 @@ Add a case to `WindowAction` in `Sources/CutterCore/WindowAction.swift` with a t
 ## Layout
 
 - `Sources/CutterCore`: actions, frame math, the shortcut model and its storage, the rules for finding screenshots, and the clipboard history with its rules for what is kept. No AppKit; covered by unit tests.
-- `Sources/Cutter`: the app. Global shortcuts (`HotKeyCenter`), window control through the Accessibility API (`WindowManager`), the permission flow, the menu, the settings window, the screenshots panel (`ScreenshotPanelController`), the emoji picker (`EmojiPicker`) and the clipboard history (`ClipboardRecorder`, `ClipboardPanelController`, `ClipboardPaster`).
+- `Sources/Cutter`: the app. Global shortcuts (`HotKeyCenter`), window control through the Accessibility API (`WindowManager`), the permission flow, the menu, the settings window, the screenshots panel (`ScreenshotPanelController`), the semantic emoji bar (`EmojiBarController`, `EmojiSemanticIndex`, `EmojiInserter`) and the clipboard history (`ClipboardRecorder`, `ClipboardPanelController`, `ClipboardPaster`).
 - `Sources/CutterDemo`: draws the animation above, `docs/demo.gif`, off-screen. Run `./scripts/make-demo.sh` to regenerate it after changing the placements or the default shortcuts; add `--mp4 <file>` for an H.264 movie as well.
 - `scripts`: building, signing and testing. `make-icon.swift` draws `Support/AppIcon.icns`.
 

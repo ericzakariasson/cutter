@@ -80,7 +80,6 @@ private let defaultCount = ShortcutConfiguration.defaultShortcuts.count
 /// What stays registered without Accessibility access: the actions that move no window.
 private let screenshotsShortcutOnly: [WindowAction: KeyCombo] = [
     .recentScreenshots: KeyCombo(keyCode: KeyCode.s, modifiers: controlCommand),
-    .emojiBar: KeyCombo(keyCode: KeyCode.e, modifiers: [.command, .shift]),
     .emojiAndSymbols: KeyCombo(keyCode: KeyCode.e, modifiers: controlCommand),
     .clipboardHistory: KeyCombo(keyCode: KeyCode.v, modifiers: controlCommand),
 ]
@@ -358,22 +357,6 @@ private let controlCommandReturn = KeyCombo(keyCode: KeyCode.returnKey, modifier
         #expect(performed.isEmpty)
     }
 
-    @Test func theEmojiBarShortcutTogglesTheBarAndMovesNoWindow() {
-        let hotKeys = FakeHotKeys()
-        var performed: [WindowAction] = []
-        var barToggles = 0
-        var pickerShown = 0
-        let model = makeModel(hotKeys: hotKeys, act: { performed.append($0) })
-        model.toggleEmojiBar = { barToggles += 1 }
-        model.showEmojiAndSymbols = { pickerShown += 1 }
-
-        #expect(hotKeys.registered[.emojiBar] == KeyCombo(keyCode: KeyCode.e, modifiers: [.command, .shift]))
-        hotKeys.onHotKey?(.emojiBar)
-        #expect(barToggles == 1)
-        #expect(pickerShown == 0)
-        #expect(performed.isEmpty)
-    }
-
     @Test func theClipboardShortcutShowsTheHistoryAndMovesNoWindow() {
         let hotKeys = FakeHotKeys()
         var performed: [WindowAction] = []
@@ -516,13 +499,12 @@ private let controlCommandReturn = KeyCombo(keyCode: KeyCode.returnKey, modifier
             .previousDisplay: "⌃⌘↑",
             .nextDisplay: "⌃⌘↓",
         ]
-        // The other four defaults, for the screenshots, emoji search, the emoji picker and the
+        // The other three defaults, for the screenshots, emoji search and the
         // clipboard history, are letter keys and read differently on other keyboard
         // layouts. Their modifiers do not.
         let defaults = ShortcutConfiguration.defaultShortcuts
-        #expect(defaults.count == expected.count + 4)
+        #expect(defaults.count == expected.count + 3)
         #expect(defaults[.clipboardHistory]?.modifiers.symbols == "⌃⌘")
-        #expect(defaults[.emojiBar]?.modifiers.symbols == "⇧⌘")
         #expect(defaults[.emojiAndSymbols]?.modifiers.symbols == "⌃⌘")
         #expect(defaults[.recentScreenshots]?.modifiers.symbols == "⌃⌘")
         for (action, string) in expected {

@@ -25,9 +25,9 @@ enum EmojiBarCLI {
             : nil
 
         for query in queries {
-            let matches = engine.search(query, limit: 8, semanticScorer: scorer)
-            let formatted = matches.map { "\($0.item.char) \($0.item.name)" }.joined(separator: " | ")
-            print("\(query): \(formatted)")
+            let matches = engine.search(query, limit: EmojiBarModel.maxSearchResults, semanticScorer: scorer)
+            let preview = matches.prefix(8).map { "\($0.item.char) \($0.item.name)" }.joined(separator: " | ")
+            print("\(query) (\(matches.count) matches): \(preview)")
         }
         return 0
     }

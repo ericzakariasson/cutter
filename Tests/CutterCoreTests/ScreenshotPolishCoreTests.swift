@@ -97,15 +97,15 @@ import Testing
         }
     }
 
-    /// Nothing is taken from anyone's keyboard: the nine defaults are the nine there were.
+    /// Nothing is taken from anyone's keyboard: the eight defaults are the eight there were.
     @Test func theyHaveNoShortcutUntilOneIsChosen() {
         let configuration = ShortcutConfiguration()
         for action in newActions {
             #expect(configuration.shortcut(for: action) == nil)
             #expect(ShortcutConfiguration.defaultShortcuts[action] == nil)
         }
-        #expect(ShortcutConfiguration.defaultShortcuts.count == 9)
-        #expect(configuration.assignments.count == 9)
+        #expect(ShortcutConfiguration.defaultShortcuts.count == 8)
+        #expect(configuration.assignments.count == 8)
         #expect(configuration.isDefault)
     }
 
@@ -117,7 +117,7 @@ import Testing
         #expect(configuration.setShortcut(capture, for: .captureAndMarkUp) == nil)
         #expect(configuration.action(for: text) == .ocrScreenRegion)
         #expect(configuration.action(for: capture) == .captureAndMarkUp)
-        #expect(configuration.assignments.count == 11)
+        #expect(configuration.assignments.count == 10)
 
         let decoded = try JSONDecoder().decode(ShortcutConfiguration.self, from: JSONEncoder().encode(configuration))
         #expect(decoded.shortcut(for: .ocrScreenRegion) == text)

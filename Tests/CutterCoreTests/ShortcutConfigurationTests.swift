@@ -25,23 +25,18 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         #expect(configuration.shortcut(for: .nextDisplay) == controlCommandDown)
         #expect(configuration.shortcut(for: .recentScreenshots) == KeyCombo(keyCode: KeyCode.s, modifiers: controlCommand))
 
-        #expect(configuration.shortcut(for: .emojiBar) == KeyCombo(keyCode: KeyCode.e, modifiers: [.command, .shift]))
         #expect(configuration.shortcut(for: .emojiAndSymbols) == KeyCombo(keyCode: KeyCode.e, modifiers: controlCommand))
 
         let assigned = configuration.assignments.map(\.action)
         #expect(configuration.shortcut(for: .clipboardHistory) == KeyCombo(keyCode: KeyCode.v, modifiers: controlCommand))
-        #expect(assigned == [.maximize, .leftHalf, .rightHalf, .previousDisplay, .nextDisplay, .recentScreenshots, .emojiBar, .emojiAndSymbols, .clipboardHistory])
+        #expect(assigned == [.maximize, .leftHalf, .rightHalf, .previousDisplay, .nextDisplay, .recentScreenshots, .emojiAndSymbols, .clipboardHistory])
         #expect(configuration.isDefault)
     }
 
-    @Test func everyDefaultUsesControlCommandExceptEmojiSearchOnCommandShift() {
+    @Test func everyDefaultUsesControlCommand() {
         #expect(ShortcutConfiguration.defaultModifiers == controlCommand)
-        for (action, combo) in ShortcutConfiguration.defaultShortcuts {
-            if action == .emojiBar {
-                #expect(combo.modifiers == [.command, .shift])
-            } else {
-                #expect(combo.modifiers == controlCommand)
-            }
+        for (_, combo) in ShortcutConfiguration.defaultShortcuts {
+            #expect(combo.modifiers == controlCommand)
         }
     }
 
@@ -91,8 +86,8 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         #expect(configuration.action(for: KeyCombo(keyCode: KeyCode.e, modifiers: controlCommand)) == .emojiAndSymbols)
     }
 
-    @Test func theEmojiPickerIsCalledWhatMacOSCallsIt() {
-        #expect(WindowAction.emojiAndSymbols.title == "Show Emoji & Symbols")
+    @Test func theEmojiActionIsNamedEmojiSearchAndKeepsItsPersistenceKey() {
+        #expect(WindowAction.emojiAndSymbols.title == "Emoji Search")
         #expect(WindowAction.emojiAndSymbols.rawValue == "emojiAndSymbols")
         #expect(Array(WindowAction.allCases.suffix(4).prefix(2)) == [.emojiAndSymbols, .clipboardHistory])
         #expect(!WindowAction.emojiAndSymbols.movesBetweenDisplays)
@@ -111,7 +106,7 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
     /// access, so its shortcut stays live without it too.
     @Test func onlyWhatMovesAWindowNeedsAccessibilityAccess() {
         for action in WindowAction.allCases {
-            let movesNoWindow: [WindowAction] = [.recentScreenshots, .emojiBar, .emojiAndSymbols, .clipboardHistory, .ocrScreenRegion, .captureAndMarkUp]
+            let movesNoWindow: [WindowAction] = [.recentScreenshots, .emojiAndSymbols, .clipboardHistory, .ocrScreenRegion, .captureAndMarkUp]
             #expect(action.needsAccessibility == !movesNoWindow.contains(action))
         }
     }

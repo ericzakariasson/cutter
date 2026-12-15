@@ -17,8 +17,7 @@ final class EmojiBarController: KeyboardPanelController {
         items: [EmojiItem] = EmojiCatalog.loadBundled(),
         store: EmojiRecentsStore = EmojiRecentsStore(),
         semanticIndex: EmojiSemanticIndex = EmojiSemanticIndex(),
-        inserter: EmojiInserter = EmojiInserter(),
-        onOpenSystemPicker: @escaping () -> Void = {}
+        inserter: EmojiInserter = EmojiInserter()
     ) {
         self.semanticIndex = semanticIndex
         self.inserter = inserter
@@ -30,9 +29,6 @@ final class EmojiBarController: KeyboardPanelController {
         }
         environment.copyEmoji = { [inserter] emoji in
             inserter.copy(emoji)
-        }
-        environment.openSystemPicker = {
-            DispatchQueue.main.async(execute: onOpenSystemPicker)
         }
 
         self.model = EmojiBarModel(
