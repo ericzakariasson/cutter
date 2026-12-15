@@ -6,45 +6,13 @@ import Foundation
 ///
 /// Follows the click-free type-to-search pattern of `ClipboardPanelModel`: there is no
 /// focused `NSTextField`; typing anywhere while the bar is open updates `query` and filters
-/// `visible` immediately on every keystroke.
+/// `visible` immediately on every keystroke with zero layout shift.
 final class EmojiBarModel: ObservableObject {
-    enum CategoryTab: Equatable, Hashable, Identifiable {
-        case recents
-        case category(EmojiCategory)
-
-        var id: String {
-            switch self {
-            case .recents: return "recents"
-            case .category(let cat): return "cat-\(cat.rawValue)"
-            }
-        }
-
-        var title: String {
-            switch self {
-            case .recents: return "Recents"
-            case .category(let cat): return cat.title
-            }
-        }
-
-        var symbolName: String {
-            switch self {
-            case .recents: return "clock"
-            case .category(let cat): return cat.symbolName
-            }
-        }
-
-        static var allTabs: [CategoryTab] {
-            [.recents] + EmojiCategory.allCases.map { .category($0) }
-        }
-    }
-
     enum Command: Equatable {
         case moveLeft
         case moveRight
         case moveUp
         case moveDown
-        case nextCategory
-        case previousCategory
         case insertSelected
         case copySelected
         case type(String)
@@ -73,7 +41,6 @@ final class EmojiBarModel: ObservableObject {
 
     @Published private(set) var query = ""
     @Published private(set) var queryIsSelected = false
-    @Published private(set) var selectedTab: CategoryTab = .recents
     @Published private(set) var skinTone: EmojiSkinTone
     @Published private(set) var recents: [String]
     @Published private(set) var visible: [EmojiItem] = []
@@ -120,7 +87,6 @@ final class EmojiBarModel: ObservableObject {
         skinTone = store.loadSkinTone()
         query = ""
         queryIsSelected = false
-        selectedTab = .recents
         refreshVisible()
         selectedIndex = 0
     }
@@ -129,7 +95,6 @@ final class EmojiBarModel: ObservableObject {
         if !query.isEmpty {
             query = ""
             queryIsSelected = false
-            selectedTab = .recents
             refreshVisible()
             selectedIndex = 0
         }
@@ -148,16 +113,6 @@ final class EmojiBarModel: ObservableObject {
     }
 
     // MARK: - Actions
-
-    func selectTab(_ tab: CategoryTab) {
-        selectedTab = tab
-        if isSearching {
-            query = ""
-            queryIsSelected = false
-        }
-        refreshVisible()
-        selectedIndex = 0
-    }
 
     func setSkinTone(_ tone: EmojiSkinTone) {
         skinTone = tone
@@ -202,18 +157,6 @@ final class EmojiBarModel: ObservableObject {
                 selectedIndex = next
             } else if !visible.isEmpty, selectedIndex / Self.columns < (visible.count - 1) / Self.columns {
                 selectedIndex = visible.count - 1
-            }
-        case .nextCategory:
-            if isSearching {
-                perform(.moveRight)
-            } else {
-                stepCategory(by: 1)
-            }
-        case .previousCategory:
-            if isSearching {
-                perform(.moveLeft)
-            } else {
-                stepCategory(by: -1)
             }
         case .insertSelected:
             if let item = selectedItem {
@@ -282,18 +225,14 @@ final class EmojiBarModel: ObservableObject {
             return .insertSelected
         case ([.option], KeyCode.returnKey), ([.option], KeyCode.keypadEnter):
             return .copySelected
-        case ([], KeyCode.leftArrow):
+        case ([], KeyCode.leftArrow), ([.shift], KeyCode.tab):
             return .moveLeft
-        case ([], KeyCode.rightArrow):
+        case ([], KeyCode.rightArrow), ([], KeyCode.tab):
             return .moveRight
         case ([], KeyCode.upArrow):
             return .moveUp
         case ([], KeyCode.downArrow):
             return .moveDown
-        case ([], KeyCode.tab):
-            return .nextCategory
-        case ([.shift], KeyCode.tab):
-            return .previousCategory
         case ([], KeyCode.delete), ([], KeyCode.forwardDelete), ([.shift], KeyCode.delete):
             return .deleteBackward
         case ([.option], KeyCode.delete), ([.command], KeyCode.delete):
@@ -342,13 +281,6 @@ final class EmojiBarModel: ObservableObject {
         selectedIndex = 0
     }
 
-    private func stepCategory(by delta: Int) {
-        let tabs = CategoryTab.allTabs
-        guard let current = tabs.firstIndex(of: selectedTab) else { return }
-        let next = (current + delta + tabs.count) % tabs.count
-        selectTab(tabs[next])
-    }
-
     private func refreshVisible() {
         if isSearching {
             let matches = engine.search(
@@ -361,26 +293,21 @@ final class EmojiBarModel: ObservableObject {
             return
         }
 
-        switch selectedTab {
-        case .recents:
-            var list: [EmojiItem] = []
-            var seen: Set<String> = []
-            for char in recents {
-                if let item = engine.itemsByChar[char], seen.insert(item.char).inserted {
-                    list.append(item)
-                }
+        var list: [EmojiItem] = []
+        var seen: Set<String> = []
+        for char in recents {
+            if let item = engine.itemsByChar[char], seen.insert(item.char).inserted {
+                list.append(item)
             }
-            for item in engine.popularDefaults {
-                if seen.insert(item.char).inserted {
-                    list.append(item)
-                }
-                if list.count >= 54 {
-                    break
-                }
-            }
-            visible = list
-        case .category(let category):
-            visible = engine.itemsByCategory[category] ?? []
         }
+        for item in engine.popularDefaults {
+            if seen.insert(item.char).inserted {
+                list.append(item)
+            }
+            if list.count >= Self.maxSearchResults {
+                break
+            }
+        }
+        visible = list
     }
 }

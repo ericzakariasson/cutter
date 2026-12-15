@@ -2,24 +2,25 @@ import AppKit
 import CutterCore
 import SwiftUI
 
-/// Enlarged 680 × 344 pt Liquid Glass semantic emoji search bar.
+/// Enlarged 680 × 364 pt Liquid Glass semantic emoji search bar.
 ///
-/// Strictly zero animations and sentence-case labels throughout, matching Cutter's
-/// panel scale and conventions.
+/// Header, grid origin, cell dimensions, and glyph size stay constant between the initial
+/// empty state and active search so typing never causes a layout shift. Strictly zero
+/// animations and sentence-case labels throughout.
 struct EmojiBarView: View {
     @ObservedObject var model: EmojiBarModel
     /// Uses an opaque window-toned card fill when drawn off-screen without Liquid Glass.
     var opaqueBackground = false
 
-    static let size = CGSize(width: 680, height: 368)
+    static let size = CGSize(width: 680, height: 364)
     private static let horizontalPadding: CGFloat = 16
+    private static let tileHeight: CGFloat = 58
+    private static let emojiFontSize: CGFloat = 34
+    private static let gridSpacing: CGFloat = 6
 
     var body: some View {
         VStack(spacing: 0) {
             searchHeader
-            if !model.isSearching {
-                categoryStrip
-            }
             gridArea
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
@@ -76,43 +77,7 @@ struct EmojiBarView: View {
         }
         .padding(.horizontal, Self.horizontalPadding)
         .padding(.top, 14)
-        .padding(.bottom, model.isSearching ? 8 : 6)
-    }
-
-    // MARK: - Category tabs (empty query)
-
-    private var categoryStrip: some View {
-        HStack(spacing: 6) {
-            ForEach(EmojiBarModel.CategoryTab.allTabs) { tab in
-                let isActive = model.selectedTab == tab
-                Button {
-                    model.selectTab(tab)
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: tab.symbolName)
-                            .font(.system(size: 12.5, weight: isActive ? .semibold : .regular))
-                        if tab == .recents {
-                            Text(tab.title)
-                                .font(.subheadline)
-                        }
-                    }
-                    .foregroundStyle(isActive ? Color.primary : Color.secondary)
-                    .padding(.horizontal, tab == .recents ? 10 : 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isActive ? AnyShapeStyle(.quaternary) : AnyShapeStyle(Color.clear))
-                    )
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
-                .help(tab.title)
-                .accessibilityLabel(tab.title)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, Self.horizontalPadding)
-        .padding(.bottom, 6)
+        .padding(.bottom, 8)
     }
 
     // MARK: - Emoji grid
@@ -130,21 +95,18 @@ struct EmojiBarView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: EmojiBarModel.columns)
-            let rowSpacing: CGFloat = model.isSearching ? 6 : 5
-            let tileHeight: CGFloat = model.isSearching ? 58 : 52
-            let emojiFontSize: CGFloat = model.isSearching ? 34 : 30
+            let columns = Array(repeating: GridItem(.flexible(), spacing: Self.gridSpacing), count: EmojiBarModel.columns)
 
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
-                    LazyVGrid(columns: columns, spacing: rowSpacing) {
+                    LazyVGrid(columns: columns, spacing: Self.gridSpacing) {
                         ForEach(Array(model.visible.enumerated()), id: \.element.id) { index, item in
                             EmojiTile(
                                 glyph: model.displayedChar(for: item),
                                 name: item.name,
                                 isSelected: index == model.selectedIndex,
-                                height: tileHeight,
-                                fontSize: emojiFontSize
+                                height: Self.tileHeight,
+                                fontSize: Self.emojiFontSize
                             )
                             .id(index)
                             .onTapGesture {
@@ -167,7 +129,7 @@ struct EmojiBarView: View {
                             }
                         }
                     }
-                    .id("\(model.query)|\(model.selectedTab.id)")
+                    .id(model.query)
                     .padding(.horizontal, Self.horizontalPadding)
                     .padding(.vertical, 6)
                 }
@@ -265,7 +227,7 @@ private struct EmojiTile: View {
 }
 
 /// Draws a single Apple Color Emoji centered using CoreText/AppKit string drawing with generous
-/// bounds so wide glyphs (`🚢`, `🫡`, `🤌`) never clip at SwiftUI `Text` advance edges.
+/// bounds so wide glyphs never clip at SwiftUI `Text` advance edges.
 private struct EmojiGlyphView: View {
     let glyph: String
     let fontSize: CGFloat

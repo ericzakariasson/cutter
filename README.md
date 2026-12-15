@@ -96,7 +96,6 @@ Two actions begin with macOS's own selection, the crosshair of ⇧⌘4: drag ove
 | Insert into the app in front | ↩ | Click an emoji |
 | Copy without pasting | ⌥↩ or ⌘C | Right-click > Copy |
 | Choose skin tone | | Click the tone button, or right-click |
-| Switch category (when search is empty) | Tab, ⇧Tab | Click a category icon |
 | Clear search or close | Esc, ⌘W, or ⌃⌘E again | Click anywhere else |
 
 - **How search works.** Cutter bundles a compact Unicode 16.0 CLDR emoji catalog (`scripts/generate-emoji-catalog.py`, Unicode-3.0 and MIT data) with shortcodes and everyday vibe tags, combined with Apple's built-in English `NLEmbedding` word vectors accelerated via `vDSP`. Strict relevance filtering narrows results cleanly as you type and collapses duplicate gendered variants unless gender is requested.

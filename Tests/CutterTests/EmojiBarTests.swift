@@ -121,8 +121,8 @@ private func emojiKeyEvent(
         #expect(model.command(for: emojiKeyEvent(8, characters: "c", modifiers: [.command])) == .copySelected)
         #expect(model.command(for: emojiKeyEvent(0, characters: "a", modifiers: [.command])) == .selectAll)
         #expect(model.command(for: emojiKeyEvent(13, characters: "w", modifiers: [.command])) == .close)
-        #expect(model.command(for: emojiKeyEvent(KeyCode.tab)) == .nextCategory)
-        #expect(model.command(for: emojiKeyEvent(KeyCode.tab, modifiers: [.shift])) == .previousCategory)
+        #expect(model.command(for: emojiKeyEvent(KeyCode.tab)) == .moveRight)
+        #expect(model.command(for: emojiKeyEvent(KeyCode.tab, modifiers: [.shift])) == .moveLeft)
         #expect(model.command(for: emojiKeyEvent(KeyCode.space, characters: " ")) == nil)
 
         // Extra bar shortcuts removed: Cmd+E, Cmd+T, Cmd+1..9 are no-ops
