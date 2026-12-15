@@ -493,6 +493,13 @@ final class ClipboardRecorder: ObservableObject {
         return plain != nil
     }
 
+    /// Records a pasteboard change Cutter made itself (such as transient emoji insertion)
+    /// so the recorder does not treat it as a user copy.
+    func noteInternalChange(_ changeCount: Int) {
+        ownChangeCount = changeCount
+        seenChangeCount = changeCount
+    }
+
     private func write(_ written: ClipboardEntry, usedAs entry: ClipboardEntry) {
         let count = ClipboardWriter.write(written, to: pasteboard)
         ownChangeCount = count

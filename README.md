@@ -17,6 +17,7 @@ The animation is drawn by `./scripts/make-demo.sh` from the app's own placement 
 | Top Left, Top Right, Bottom Left, Bottom Right | none |
 | Toggle Full Screen (native) | none |
 | Show Recent Screenshots | ⌃⌘S |
+| Emoji Search (semantic emoji bar, local and instant) | ⇧⌘E |
 | Show Emoji & Symbols (the macOS emoji picker, in the app you are typing in) | ⌃⌘E |
 | Show Clipboard History (what you copied lately, to paste again) | ⌃⌘V |
 | Copy Text from Screen Region (select a part of the screen; the text in it is copied) | none |
@@ -84,6 +85,26 @@ Two actions begin with macOS's own selection, the crosshair of ⇧⌘4: drag ove
 - **Permission.** The capturing is done by macOS's screenshot tool on Cutter's behalf, and macOS can ask for Screen Recording access for Cutter the first time. Without it the tool captures nothing useful.
 - **The log** has outcomes, the number of lines and how long reading took. The text that was read is never in it, and neither is a file's name or path.
 - **Not yet seen on a screen.** Neither action has been run for real: tests put a made-up picture where the screenshot tool would write one. Not tried: the crosshair coming up from a shortcut or the menu, what macOS asks about Screen Recording, and Markup opening on a fresh capture.
+
+## Emoji search
+
+⇧⌘E, or Emoji Search in the menu, opens a compact Liquid Glass bar centered in the upper-middle of the display under your pointer. Type immediately to search emojis by name, shortcode, keyword, typo, or vibe (for example `"ship it"`, `"mind blown"`, `"fixing a bug"`, `"caffeine"`). Everything runs locally on your Mac with zero network calls.
+
+| In the bar | Keyboard | Mouse |
+| --- | --- | --- |
+| Search emojis | Type | |
+| Move selection | ← → ↑ ↓ | |
+| Insert into the app in front | ↩ | Click an emoji |
+| Insert one of the first nine results | ⌘1 to ⌘9 | |
+| Copy without pasting | ⌥↩ or ⌘C | Right-click > Copy |
+| Cycle skin tone | ⌘T | Click the tone button, or right-click |
+| Switch category (when search is empty) | Tab, ⇧Tab | Click a category icon |
+| Open macOS Emoji & Symbols | ⌘E | Click the smiley button |
+| Clear search or close | Esc, ⌘W, or ⇧⌘E again | Click anywhere else |
+
+- **How search works.** Cutter bundles a compact Unicode 16.0 CLDR emoji catalog (`scripts/generate-emoji-catalog.py`, Unicode-3.0 and MIT data) with shortcodes and everyday vibe tags, combined with Apple's built-in English `NLEmbedding` word vectors accelerated via `vDSP`. Queries run in under a millisecond with no external APIs or downloads.
+- **Insertion and clipboard hygiene.** Choosing an emoji writes it to the pasteboard marked transient (`org.nspasteboard.TransientType`) so clipboard managers ignore it, pastes into the frontmost app after the bar closes, and restores your previous clipboard automatically when Cutter has Clipboard Access. Without Accessibility access, pressing ↩ copies the emoji cleanly to the clipboard.
+- **Recents and skin tones.** Recently used emojis and your preferred Fitzpatrick skin tone are saved in standard user defaults.
 
 ## Emoji picker
 

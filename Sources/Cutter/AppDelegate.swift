@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenuController?
     private let screenshots = ScreenshotPanelController()
     private let emojiPicker = EmojiPicker()
+    private var emojiBar: EmojiBarController?
     private let screenRegions = ScreenRegionActions()
     private var clipboard: ClipboardPanelController?
 
@@ -56,6 +57,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.clipboard = clipboard
         model.toggleClipboardHistory = { [clipboard] in
             clipboard.toggle()
+        }
+        let emojiBar = EmojiBarController(
+            inserter: EmojiInserter(recorder: recorder),
+            onOpenSystemPicker: { [emojiPicker] in
+                emojiPicker.show()
+            }
+        )
+        emojiBar.prewarm()
+        self.emojiBar = emojiBar
+        model.toggleEmojiBar = { [emojiBar] in
+            emojiBar.toggle()
         }
         let statusMenu = StatusMenuController(model: model) { [weak settings] in
             settings?.show(activating: true)

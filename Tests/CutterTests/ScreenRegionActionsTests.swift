@@ -426,14 +426,14 @@ private final class NoHotKeys: HotKeyRegistering {
         #expect(performed.isEmpty)
     }
 
-    /// No key is taken until the user gives one. The eight shortcuts there were are
-    /// the eight that are registered.
+    /// No key is taken until the user gives one. The default shortcuts are
+    /// the nine that are registered.
     @Test func noShortcutIsRegisteredForThemByDefault() {
         let hotKeys = NoHotKeys()
         let model = makeModel(hotKeys: hotKeys)
         #expect(hotKeys.registered[.ocrScreenRegion] == nil)
         #expect(hotKeys.registered[.captureAndMarkUp] == nil)
-        #expect(hotKeys.registered.count == 8)
+        #expect(hotKeys.registered.count == 9)
         #expect(model.configuration.isDefault)
     }
 

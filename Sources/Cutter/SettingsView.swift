@@ -18,6 +18,7 @@ extension WindowAction {
         case .nextDisplay: return "arrow.down.forward.square"
         case .toggleFullScreen: return "arrow.up.left.and.arrow.down.right"
         case .recentScreenshots: return "photo.on.rectangle.angled"
+        case .emojiBar: return "sparkles"
         case .emojiAndSymbols: return "face.smiling"
         case .clipboardHistory: return "list.clipboard"
         case .ocrScreenRegion: return "text.viewfinder"

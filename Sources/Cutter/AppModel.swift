@@ -27,6 +27,8 @@ final class AppModel: ObservableObject {
     var showSettings: (() -> Void)?
     /// Set by the app delegate; shows or hides the recent-screenshots panel.
     var toggleRecentScreenshots: (() -> Void)?
+    /// Set by the app delegate; shows or hides the semantic emoji search bar.
+    var toggleEmojiBar: (() -> Void)?
     /// Set by the app delegate; opens the emoji picker in the app in front.
     var showEmojiAndSymbols: (() -> Void)?
     /// Set by the app delegate; shows or hides the clipboard history.
@@ -82,6 +84,10 @@ final class AppModel: ObservableObject {
     func perform(_ action: WindowAction) {
         if action.behavior == .showRecentScreenshots {
             toggleRecentScreenshots?()
+            return
+        }
+        if action.behavior == .toggleEmojiBar {
+            toggleEmojiBar?()
             return
         }
         if action.behavior == .showEmojiAndSymbols {
