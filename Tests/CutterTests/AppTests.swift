@@ -523,3 +523,280 @@ private let controlCommandReturn = KeyCombo(keyCode: KeyCode.returnKey, modifier
         #expect(KeyCombo.Modifiers([.command, .capsLock, .numericPad, .function]) == [.command])
     }
 }
+
+// MARK: - Menu bar cleanup in the app: the action, the settings, the menu, the clicks
+
+@MainActor
+@Suite struct MenuBarCleanupInTheAppTests {
+    private func makeModel(
+        storage: InMemoryShortcutStorage = InMemoryShortcutStorage(),
+        hotKeys: FakeHotKeys = FakeHotKeys(),
+        act: @escaping (WindowAction) throws -> Void = { _ in },
+        isTrusted: @escaping () -> Bool = { true }
+    ) -> AppModel {
+        AppModel(
+            store: ShortcutStore(storage: storage),
+            menuBarStore: MenuBarCleanupStore(storage: storage),
+            permission: AccessibilityPermission(check: isTrusted),
+            hotKeys: hotKeys,
+            act: act
+        )
+    }
+
+    private func menu(for model: AppModel) -> NSMenu {
+        let menu = NSMenu()
+        StatusMenuController(model: model, screenCount: { 2 }) {}.menuNeedsUpdate(menu)
+        return menu
+    }
+
+    private func mouse(_ type: NSEvent.EventType, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: type, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1
+        )!
+    }
+
+    // MARK: The action
+
+    @Test func theActionGoesToTheMenuBarAndMovesNoWindow() {
+        var performed: [WindowAction] = []
+        var toggles = 0
+        var others = 0
+        let model = makeModel(act: { performed.append($0) })
+        model.toggleHiddenMenuBarIcons = { toggles += 1 }
+        model.showAllMenuBarIcons = { others += 1 }
+        model.toggleRecentScreenshots = { others += 1 }
+        model.toggleClipboardHistory = { others += 1 }
+        model.copyTextFromScreenRegion = { others += 1 }
+
+        model.perform(.toggleHiddenMenuBarIcons)
+
+        #expect(toggles == 1)
+        #expect(others == 0)
+        #expect(performed.isEmpty)
+    }
+
+    /// It has no shortcut until one is chosen, and a chosen one is live without
+    /// Accessibility access, which hiding menu bar icons does not take.
+    @Test func itsShortcutWorksWithoutAccessibilityAccess() {
+        let hotKeys = FakeHotKeys()
+        var toggles = 0
+        let model = makeModel(hotKeys: hotKeys, isTrusted: { false })
+        model.toggleHiddenMenuBarIcons = { toggles += 1 }
+        #expect(hotKeys.registered[.toggleHiddenMenuBarIcons] == nil)
+
+        let combo = KeyCombo(keyCode: KeyCode.space, modifiers: controlOption)
+        model.setShortcut(combo, for: .toggleHiddenMenuBarIcons)
+
+        #expect(hotKeys.registered[.toggleHiddenMenuBarIcons] == combo)
+        hotKeys.onHotKey?(.toggleHiddenMenuBarIcons)
+        #expect(toggles == 1)
+        // The window shortcuts are off without the access; this one is not among them.
+        #expect(hotKeys.registered[.maximize] == nil)
+    }
+
+    // MARK: The settings
+
+    @Test func theSettingsStartAtTheirDefaultsAndAreSavedOnChange() {
+        let storage = InMemoryShortcutStorage()
+        let model = makeModel(storage: storage)
+        #expect(model.menuBar == MenuBarCleanupConfiguration())
+        var told: [MenuBarCleanupConfiguration] = []
+        model.menuBarDidChange = { told.append($0) }
+
+        var changed = model.menuBar
+        changed.autoRehideDelay = .thirtySeconds
+        changed.alwaysHiddenEnabled = true
+        model.setMenuBar(changed)
+
+        #expect(model.menuBar == changed)
+        #expect(told == [changed])
+        #expect(MenuBarCleanupStore(storage: storage).load() == changed)
+        // A model made later reads what was saved.
+        #expect(makeModel(storage: storage).menuBar == changed)
+
+        // Set to what it already is: nothing is told again.
+        model.setMenuBar(changed)
+        #expect(told.count == 1)
+    }
+
+    @Test func whoeverTidiesIsToldWhenCuttersMenuOpensAndCloses() {
+        let model = makeModel()
+        var changes: [Bool] = []
+        model.menuOpenDidChange = { changes.append($0) }
+        model.menuDidOpen()
+        model.menuDidClose()
+        #expect(changes == [true, false])
+    }
+
+    // MARK: The menu
+
+    @Test func theMenuHasTheToggleInAGroupOfItsOwn() throws {
+        let menu = menu(for: makeModel())
+        let toggle = try #require(menu.item(withTitle: "Toggle Hidden Menu Bar Icons"))
+        #expect(toggle.isEnabled)
+        #expect(toggle.keyEquivalent == "")
+        #expect(toggle.image != nil)
+        let index = menu.index(of: toggle)
+        #expect(menu.items[index - 1].isSeparatorItem)
+        #expect(menu.items[index - 2].title == "Capture and Mark Up")
+        #expect(menu.items[index + 1].isSeparatorItem)
+        #expect(menu.items[index + 2].title == "Settings…")
+        // Without a second divider there is nothing more to show.
+        #expect(menu.item(withTitle: "Show All Menu Bar Icons") == nil)
+    }
+
+    @Test func withASecondDividerTheMenuCanShowEverything() throws {
+        let model = makeModel()
+        var configuration = model.menuBar
+        configuration.alwaysHiddenEnabled = true
+        model.setMenuBar(configuration)
+        var shown = 0
+        model.showAllMenuBarIcons = { shown += 1 }
+
+        // A menu item does not keep its target alive; the test does.
+        let menu = NSMenu()
+        let controller = StatusMenuController(model: model, screenCount: { 2 }) {}
+        controller.menuNeedsUpdate(menu)
+        let toggle = try #require(menu.item(withTitle: "Toggle Hidden Menu Bar Icons"))
+        let showAll = try #require(menu.item(withTitle: "Show All Menu Bar Icons"))
+        #expect(menu.index(of: showAll) == menu.index(of: toggle) + 1)
+        #expect(showAll.isEnabled)
+
+        _ = showAll.target?.perform(showAll.action, with: showAll)
+        #expect(shown == 1)
+    }
+
+    @Test func withTheTidyingOffTheToggleIsDisabledAndShowAllIsGone() throws {
+        let model = makeModel()
+        var configuration = model.menuBar
+        configuration.isEnabled = false
+        configuration.alwaysHiddenEnabled = true
+        model.setMenuBar(configuration)
+
+        let menu = menu(for: model)
+        #expect(try #require(menu.item(withTitle: "Toggle Hidden Menu Bar Icons")).isEnabled == false)
+        #expect(menu.item(withTitle: "Show All Menu Bar Icons") == nil)
+        #expect(try #require(menu.item(withTitle: "Show Recent Screenshots")).isEnabled)
+    }
+
+    @Test func choosingTheToggleInTheMenuRunsIt() throws {
+        let model = makeModel()
+        var toggles = 0
+        model.toggleHiddenMenuBarIcons = { toggles += 1 }
+        let menu = NSMenu()
+        let controller = StatusMenuController(model: model, screenCount: { 2 }, currentEvent: { nil }) {}
+        controller.menuNeedsUpdate(menu)
+        let toggle = try #require(menu.item(withTitle: "Toggle Hidden Menu Bar Icons"))
+        _ = toggle.target?.perform(toggle.action, with: toggle)
+        #expect(toggles == 1)
+    }
+
+    // MARK: Clicks on the icon
+
+    @Test func aLeftClickOpensTheListAndTheRightButtonOrControlOpensTheMenu() {
+        let on = MenuBarCleanupConfiguration()
+        #expect(StatusMenuController.click(for: mouse(.leftMouseUp), configuration: on) == .openDropdown)
+        #expect(StatusMenuController.click(for: mouse(.rightMouseUp), configuration: on) == .openMenu)
+        #expect(StatusMenuController.click(for: mouse(.leftMouseUp, [.control]), configuration: on) == .openMenu)
+        // ⌥ means nothing without a second divider.
+        #expect(StatusMenuController.click(for: mouse(.leftMouseUp, [.option]), configuration: on) == .openDropdown)
+        // No event to go by, as when the button is pressed through Accessibility: the list.
+        #expect(StatusMenuController.click(for: nil, configuration: on) == .openDropdown)
+    }
+
+    @Test func optionClickShowsEverythingWithASecondDivider() {
+        var configuration = MenuBarCleanupConfiguration()
+        configuration.alwaysHiddenEnabled = true
+        #expect(StatusMenuController.click(for: mouse(.leftMouseUp, [.option]), configuration: configuration) == .revealAll)
+        #expect(StatusMenuController.click(for: mouse(.leftMouseUp), configuration: configuration) == .openDropdown)
+        #expect(StatusMenuController.click(for: mouse(.rightMouseUp, [.option]), configuration: configuration) == .openMenu)
+    }
+
+    @Test func withTheTidyingOffEveryClickOpensTheMenuAsBefore() {
+        var off = MenuBarCleanupConfiguration()
+        off.isEnabled = false
+        for event in [mouse(.leftMouseUp), mouse(.rightMouseUp), mouse(.leftMouseUp, [.option]), mouse(.leftMouseUp, [.control])] {
+            #expect(StatusMenuController.click(for: event, configuration: off) == .openMenu)
+        }
+    }
+
+    /// What a click leads to, without an icon in the menu bar to click on.
+    @Test func aListClickAndAShowAllClickReachTheirDoings() {
+        let model = makeModel()
+        var lists = 0
+        var toggles = 0
+        var shown = 0
+        model.toggleMenuBarDropdown = { lists += 1 }
+        model.toggleHiddenMenuBarIcons = { toggles += 1 }
+        model.showAllMenuBarIcons = { shown += 1 }
+        let controller = StatusMenuController(model: model, screenCount: { 2 }) {}
+
+        controller.perform(.openDropdown)
+        #expect(lists == 1)
+        // The list, not the switch in the menu bar itself.
+        #expect(toggles == 0)
+        #expect(shown == 0)
+        controller.perform(.revealAll)
+        #expect(shown == 1)
+        // Nothing is in the menu bar in a test, so there is no menu to open and no
+        // frame to report.
+        controller.perform(.openMenu)
+        #expect(controller.iconFrame == nil)
+        controller.updateClickRouting()
+        controller.remove()
+    }
+
+    // MARK: Settings window and diagnose
+
+    @Test func askingWhetherTheSettingsAreOpenDoesNotMakeTheWindow() {
+        let settings = SettingsWindowController(model: makeModel())
+        #expect(!settings.isOpen)
+        // The window is made when asked for, and is not on screen until shown.
+        _ = settings.window
+        #expect(!settings.isOpen)
+    }
+
+    @Test func theSetupTipSaysHowToHideAndHowToSeeThem() {
+        #expect(SettingsView.menuBarTip == "Hold ⌘ and drag icons left of the divider to hide them. Left-click Cutter to list them; right-click for menu.")
+    }
+
+    @Test func diagnoseSaysHowHighEachMenuBarIsAndHowMuchRoomTheIconsHave() {
+        let notched = MenuBarScreen(
+            frame: CGRect(x: 0, y: 0, width: 1600, height: 1000),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1600, height: 967),
+            safeAreaTop: 32,
+            topLeftArea: CGRect(x: 0, y: 968, width: 700, height: 32),
+            topRightArea: CGRect(x: 900, y: 968, width: 700, height: 32)
+        )
+        let wide = MenuBarScreen(
+            frame: CGRect(x: -400, y: 1000, width: 3000, height: 1300),
+            visibleFrame: CGRect(x: -400, y: 1000, width: 3000, height: 1270)
+        )
+        let hidden = MenuBarScreen(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 900))
+
+        #expect(CommandLineTool.menuBarLines(for: [notched, wide, hidden]) == [
+            "1. 33 pt high; camera housing: yes, with 700 pt of menu bar right of it",
+            "2. 30 pt high; camera housing: no, all 3000 pt shared with the menus of the app in front",
+            "3. 0 pt high (hidden, or none on this display); camera housing: no, all 1440 pt shared with the menus of the app in front",
+        ])
+    }
+
+    @Test func diagnoseSaysWhatTheMenuBarSettingsAre() {
+        let screens = [
+            MenuBarScreen(frame: CGRect(x: 0, y: 0, width: 1600, height: 1000), visibleFrame: CGRect(x: 0, y: 0, width: 1600, height: 967)),
+            MenuBarScreen(frame: CGRect(x: -400, y: 1000, width: 3000, height: 1300), visibleFrame: CGRect(x: -400, y: 1000, width: 3000, height: 1270)),
+        ]
+        let on = CommandLineTool.menuBarCleanupLines(MenuBarCleanupConfiguration(), screens: screens)
+        #expect(on[0] == "Menu bar cleanup: on; hides again after: 10 seconds; hides at launch: yes; second divider: no; shows on resting: no; shows on scrolling: no")
+        #expect(on[1] == "  A hiding divider is 6000 pt long with these displays.")
+        #expect(on.last?.contains("System Settings > Menu Bar > Allow in the Menu Bar") == true)
+
+        var off = MenuBarCleanupConfiguration()
+        off.isEnabled = false
+        let lines = CommandLineTool.menuBarCleanupLines(off, screens: screens)
+        #expect(lines.first == "Menu bar cleanup: off")
+        // The note about macOS's own switch is there either way.
+        #expect(lines.last?.contains("Allow in the Menu Bar") == true)
+    }
+}

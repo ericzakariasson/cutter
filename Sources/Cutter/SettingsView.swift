@@ -22,6 +22,7 @@ extension WindowAction {
         case .clipboardHistory: return "list.clipboard"
         case .ocrScreenRegion: return "text.viewfinder"
         case .captureAndMarkUp: return "pencil.tip.crop.circle"
+        case .toggleHiddenMenuBarIcons: return "menubar.arrow.up.rectangle"
         }
     }
 }
@@ -38,6 +39,19 @@ struct SettingsView: View {
     @State private var contentHeight: CGFloat = 600
 
     static let width: CGFloat = 480
+    static let menuBarTip = "Hold ⌘ and drag icons left of the divider to hide them. Left-click Cutter to list them; right-click for menu."
+
+    /// One of the menu bar settings, read from the model and saved through it.
+    private func menuBarBinding<Value>(_ keyPath: WritableKeyPath<MenuBarCleanupConfiguration, Value>) -> Binding<Value> {
+        Binding(
+            get: { model.menuBar[keyPath: keyPath] },
+            set: { value in
+                var configuration = model.menuBar
+                configuration[keyPath: keyPath] = value
+                model.setMenuBar(configuration)
+            }
+        )
+    }
 
     var body: some View {
         ScrollView(.vertical) {
@@ -72,6 +86,46 @@ struct SettingsView: View {
                             .foregroundStyle(.orange)
                     } else {
                         Text(model.notice ?? "Click a shortcut to change it, then press the new keys. ⌫ removes it, ⎋ cancels.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Section {
+                Toggle("Hide icons left of a divider", isOn: menuBarBinding(\.isEnabled))
+                Group {
+                    Picker("Hide again after", selection: menuBarBinding(\.autoRehideDelay)) {
+                        ForEach(MenuBarCleanupConfiguration.AutoRehideDelay.allCases, id: \.self) { delay in
+                            Text(delay.title).tag(delay)
+                        }
+                    }
+                    Toggle("Hide them when Cutter starts", isOn: menuBarBinding(\.collapseOnLaunch))
+                    Toggle("Second divider for icons that stay hidden", isOn: menuBarBinding(\.alwaysHiddenEnabled))
+                    Toggle("Show when the pointer rests in the menu bar", isOn: menuBarBinding(\.revealOnHover))
+                    Toggle("Show on scrolling down in the menu bar", isOn: menuBarBinding(\.revealOnScroll))
+                    HStack {
+                        Button("Reset positions") {
+                            model.resetMenuBarDividers?()
+                        }
+                        Spacer()
+                    }
+                }
+                .disabled(!model.menuBar.isEnabled)
+            } header: {
+                Text("Menu bar")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let notice = model.menuBarNotice, model.menuBar.isEnabled {
+                        Label(notice, systemImage: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                    Text(Self.menuBarTip)
+                        .foregroundStyle(.secondary)
+                    if model.menuBar.alwaysHiddenEnabled, model.menuBar.isEnabled {
+                        Text("⌥-click Cutter, or choose Show All Menu Bar Icons in its menu, to show the icons left of the second divider too.")
                             .foregroundStyle(.secondary)
                     }
                 }

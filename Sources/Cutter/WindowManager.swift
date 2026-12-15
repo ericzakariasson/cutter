@@ -59,7 +59,7 @@ final class WindowManager {
         case .toggleFullScreen:
             try toggleFullScreen(window)
         case .showRecentScreenshots, .showEmojiAndSymbols, .showClipboardHistory,
-             .copyTextFromScreenRegion, .captureAndMarkUp:
+             .copyTextFromScreenRegion, .captureAndMarkUp, .toggleHiddenMenuBarIcons:
             // Not something done to a window; `AppModel` sends these elsewhere.
             break
         }
