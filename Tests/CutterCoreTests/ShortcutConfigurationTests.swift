@@ -86,8 +86,8 @@ private let commandOptionF = KeyCombo(keyCode: 3, modifiers: [.command, .option]
         #expect(configuration.action(for: KeyCombo(keyCode: KeyCode.e, modifiers: controlCommand)) == .emojiAndSymbols)
     }
 
-    @Test func theEmojiPickerIsCalledWhatMacOSCallsIt() {
-        #expect(WindowAction.emojiAndSymbols.title == "Show Emoji & Symbols")
+    @Test func theEmojiActionIsNamedEmojiSearchAndKeepsItsPersistenceKey() {
+        #expect(WindowAction.emojiAndSymbols.title == "Emoji Search")
         #expect(WindowAction.emojiAndSymbols.rawValue == "emojiAndSymbols")
         #expect(Array(WindowAction.allCases.suffix(5).prefix(2)) == [.emojiAndSymbols, .clipboardHistory])
         #expect(!WindowAction.emojiAndSymbols.movesBetweenDisplays)

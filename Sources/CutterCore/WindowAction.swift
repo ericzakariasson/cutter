@@ -37,7 +37,7 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
         case toggleFullScreen
         /// Show the panel with the most recent screenshots.
         case showRecentScreenshots
-        /// Open the macOS emoji picker (Emoji & Symbols) in the app in front.
+        /// Show Cutter's semantic emoji search bar.
         case showEmojiAndSymbols
         /// Show the panel with what was copied lately.
         case showClipboardHistory
@@ -65,8 +65,7 @@ public enum WindowAction: String, CaseIterable, Codable, Sendable {
         case .nextDisplay: return "Move to Next Display"
         case .toggleFullScreen: return "Toggle Full Screen"
         case .recentScreenshots: return "Show Recent Screenshots"
-        // The name macOS gives it in its Input menu; the Edit menu says "Emoji & Symbols".
-        case .emojiAndSymbols: return "Show Emoji & Symbols"
+        case .emojiAndSymbols: return "Emoji Search"
         case .clipboardHistory: return "Show Clipboard History"
         case .ocrScreenRegion: return "Copy Text from Screen Region"
         case .captureAndMarkUp: return "Capture and Mark Up"

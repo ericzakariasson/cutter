@@ -31,7 +31,7 @@ final class AppModel: ObservableObject {
     var showSettings: (() -> Void)?
     /// Set by the app delegate; shows or hides the recent-screenshots panel.
     var toggleRecentScreenshots: (() -> Void)?
-    /// Set by the app delegate; opens the emoji picker in the app in front.
+    /// Set by the app delegate; shows or hides Cutter's semantic emoji search bar.
     var showEmojiAndSymbols: (() -> Void)?
     /// Set by the app delegate; shows or hides the clipboard history.
     var toggleClipboardHistory: (() -> Void)?

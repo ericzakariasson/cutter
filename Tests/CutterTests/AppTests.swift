@@ -77,7 +77,7 @@ private let controlOption: KeyCombo.Modifiers = [.control, .option]
 /// The modifiers of every default shortcut.
 private let controlCommand = ShortcutConfiguration.defaultModifiers
 private let defaultCount = ShortcutConfiguration.defaultShortcuts.count
-/// What stays registered without Accessibility access: the two actions that move no window.
+/// What stays registered without Accessibility access: the actions that move no window.
 private let screenshotsShortcutOnly: [WindowAction: KeyCombo] = [
     .recentScreenshots: KeyCombo(keyCode: KeyCode.s, modifiers: controlCommand),
     .emojiAndSymbols: KeyCombo(keyCode: KeyCode.e, modifiers: controlCommand),
@@ -499,7 +499,7 @@ private let controlCommandReturn = KeyCombo(keyCode: KeyCode.returnKey, modifier
             .previousDisplay: "⌃⌘↑",
             .nextDisplay: "⌃⌘↓",
         ]
-        // The other three defaults, for the screenshots, the emoji picker and the
+        // The other three defaults, for the screenshots, emoji search and the
         // clipboard history, are letter keys and read differently on other keyboard
         // layouts. Their modifiers do not.
         let defaults = ShortcutConfiguration.defaultShortcuts

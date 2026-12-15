@@ -125,6 +125,12 @@ class KeyboardPanelController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// The screen on which the panel opens. Subclasses can override this to follow the
+    /// mouse pointer or focused window.
+    func targetScreen() -> NSScreen? {
+        NSScreen.main ?? NSScreen.screens.first
+    }
+
     /// Puts the panel on screen with the keyboard and starts watching for every reason
     /// to close it.
     func present() {
@@ -135,7 +141,7 @@ class KeyboardPanelController: NSObject, NSWindowDelegate {
         let panel = self.panel ?? makePanel()
         self.panel = panel
 
-        if let screen = NSScreen.main ?? NSScreen.screens.first {
+        if let screen = targetScreen() {
             let visible = screen.visibleFrame
             let size = panel.frame.size
             panel.setFrameOrigin(CGPoint(

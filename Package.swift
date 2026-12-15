@@ -8,6 +8,7 @@ let package = Package(
         // Pure logic: actions, frame math, shortcut model. No AppKit, fully unit-tested.
         .target(
             name: "CutterCore",
+            resources: [.copy("Resources/emoji-catalog.json")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // The menu bar app. `scripts/build-app.sh` wraps this binary in Cutter.app.

@@ -20,8 +20,12 @@ enum CommandLineTool {
             return SelfTest.run()
         case "--self-test-window":
             return SelfTest.runWindowHost(screenIndex: arguments.dropFirst().first)
+        case "--search-emoji":
+            return EmojiBarCLI.search(queries: Array(arguments.dropFirst()))
+        case "--snapshot-emoji-bar":
+            return EmojiBarCLI.snapshot(to: arguments.dropFirst().first, query: arguments.dropFirst(2).first)
         case "--help", "-h":
-            print("usage: Cutter [--diagnose | --self-test]")
+            print("usage: Cutter [--diagnose | --self-test | --search-emoji <query> ... | --snapshot-emoji-bar <file.png> [query]]")
             return 0
         #if DEBUG
         case "--snapshot-settings":

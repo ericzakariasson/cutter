@@ -28,6 +28,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Support/Info.plist "$app/Contents/Info.plist"
 plutil -replace CFBundleIdentifier -string "$bundle_identifier" "$app/Contents/Info.plist"
 cp Support/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+cp Sources/CutterCore/Resources/emoji-catalog.json "$app/Contents/Resources/emoji-catalog.json"
+[ -s "$app/Contents/Resources/emoji-catalog.json" ] || {
+    echo "error: missing bundled emoji-catalog.json" >&2
+    exit 1
+}
 cp "$binary" "$app/Contents/MacOS/Cutter"
 
 sign_adhoc() {

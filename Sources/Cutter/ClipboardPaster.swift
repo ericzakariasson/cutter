@@ -28,7 +28,7 @@ final class ClipboardPaster {
 
     /// Everything this does to the system, replaceable in tests.
     struct Environment {
-        var frontApp: () -> (pid: pid_t, bundleID: String?)? = EmojiPicker.frontApp
+        var frontApp: () -> (pid: pid_t, bundleID: String?)? = ClipboardPaster.frontApp
         var ownPID: pid_t = ProcessInfo.processInfo.processIdentifier
         var isTrusted: () -> Bool = { AXIsProcessTrusted() }
         var pasteInCutter: () -> Void = { NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) }
@@ -111,6 +111,13 @@ final class ClipboardPaster {
 // MARK: - The real thing
 
 extension ClipboardPaster {
+    static func frontApp() -> (pid: pid_t, bundleID: String?)? {
+        guard let app = NSWorkspace.shared.frontmostApplication else {
+            return nil
+        }
+        return (app.processIdentifier, app.bundleIdentifier)
+    }
+
     static func postKeystroke() -> Bool {
         guard let events = keystrokeEvents() else {
             return false
